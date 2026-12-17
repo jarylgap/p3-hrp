@@ -31,6 +31,13 @@ The backtest computes weights at month-end *t* from returns dated on or before *
 5. **Code** lives in `src/data.py` with functions `download_raw()`, `clean_prices(raw)`, `make_returns(prices)` and `eligible(returns, t, min_obs=252) -> list[str]`. `eligible` must look only at `returns.loc[:t]`. ml-modeler imports `eligible` from here.
 6. **Tests** in `tests/test_data.py`: index sorted and unique; no value before each ticker's first valid date; `eligible` gives the same answer when rows after *t* are deleted or replaced with noise.
 
+## Risk-free rate (3-month T-bill)
+Used only for excess-return Sharpe ratios and the Deflated Sharpe Ratio; never as a portfolio asset.
+- Source: yfinance `^IRX` (13-week T-bill discount rate, in percent per year), same period as the ETFs. Save the untouched download to `data/raw/irx_raw.parquet` and note it in `download_meta.json`. If `^IRX` cannot be downloaded, stop and report; do not switch source without approval.
+- `data/clean/rf_daily.parquet`: one column `rf_daily`, indexed by the **ETF trading days** of `returns.parquet`. `rf_daily` on day *d* is the rate known at the close of the previous trading day, converted to a daily simple rate: `rf_daily_d = (IRX_{d-1} / 100) / 252`. Using the previous day's quote means no day's excess return uses a rate published after the start of that day.
+- The bond market is closed on some days the stock market is open (e.g. Columbus Day, Veterans Day). On those days carry the last earlier quote forward. This is the only forward-fill allowed and it only ever uses past values; log how many days were filled. Never back-fill: days before the first quote stay `NaN` (there should be none after 2004-01-05).
+- Code: `load_rf()` / `make_rf_daily(irx_raw, returns_index)` in `src/data.py`; a test that `rf_daily` on day *d* does not change when IRX quotes from *d* onwards are altered.
+
 ## Self-check before hand-over
 Run `.venv/Scripts/python .claude/skills/leakage-audit/scripts/audit_checks.py data` and the tests, and paste their output into `01_data-engineer_report.md`. The auditor runs the same checks again; the self-check only saves a round trip.
 

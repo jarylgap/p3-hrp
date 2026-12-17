@@ -8,7 +8,10 @@ Reads the auditor's verdict from <run>/02_leakage-auditor_verdict.json.
 - Only PASS configs are added to report/results_summary.csv, report/returns_daily.csv and
   report/weights_monthly.csv. Rows for the same config_id are replaced, never duplicated.
 - report/risk_tests.csv is updated only if every config it compares passed.
-Refuses to run twice for the same run_id (trials would be logged twice).
+- Analysis tables <run>/02_ml-modeler_table_<name>.csv go to report/<name>.csv only when the
+  verdict has item "table:<name>" = PASS and every config_id in them has PASS in trials_log.csv.
+- The trials and summary files are optional (an analysis-only run has neither).
+Refuses to log the trials of the same run_id twice.
 """
 from __future__ import annotations
 
@@ -40,24 +43,29 @@ def main() -> int:
         sys.exit("verdict is not for gate B")
     status = {it["id"]: it["verdict"] for it in verdict["items"]}
 
-    trials = pd.read_csv(run / "02_ml-modeler_trials.csv")
-    log_path = REPORT / "trials_log.csv"
-    if log_path.exists() and run_id in set(pd.read_csv(log_path)["run_id"].astype(str)):
-        sys.exit(f"run {run_id} already promoted; refusing to log its trials twice")
-    trials["audit_verdict"] = trials.apply(
-        lambda r: status.get(r["config_id"], "NOT_AUDITED" if r["status"] != "ok" else "MISSING"), axis=1)
-    if (trials["audit_verdict"] == "MISSING").any():
-        missing = trials.loc[trials["audit_verdict"] == "MISSING", "config_id"].tolist()
-        sys.exit(f"ok trials without a verdict: {missing}. Re-run the audit first.")
-    trials["audit_run_id"] = run_id
-    if log_path.exists():
-        trials = pd.concat([pd.read_csv(log_path), trials], ignore_index=True)
     REPORT.mkdir(exist_ok=True)
-    trials.to_csv(log_path, index=False)
+    log_path = REPORT / "trials_log.csv"
+    trials_path = run / "02_ml-modeler_trials.csv"
+    n_logged = 0
+    if trials_path.exists():
+        trials = pd.read_csv(trials_path)
+        if log_path.exists() and run_id in set(pd.read_csv(log_path)["run_id"].astype(str)):
+            sys.exit(f"run {run_id} already promoted; refusing to log its trials twice")
+        trials["audit_verdict"] = trials.apply(
+            lambda r: status.get(r["config_id"], "NOT_AUDITED" if r["status"] != "ok" else "MISSING"), axis=1)
+        if (trials["audit_verdict"] == "MISSING").any():
+            missing = trials.loc[trials["audit_verdict"] == "MISSING", "config_id"].tolist()
+            sys.exit(f"ok trials without a verdict: {missing}. Re-run the audit first.")
+        trials["audit_run_id"] = run_id
+        n_logged = len(trials)
+        if log_path.exists():
+            trials = pd.concat([pd.read_csv(log_path), trials], ignore_index=True)
+        trials.to_csv(log_path, index=False)
 
-    passed = [c for c, v in status.items() if v == "PASS"]
+    passed = [c for c, v in status.items() if v == "PASS" and not c.startswith("table:")]
     res = run / "02_ml-modeler_results"
-    summary = pd.read_csv(run / "02_ml-modeler_summary.csv")
+    summary_path = run / "02_ml-modeler_summary.csv"
+    summary = pd.read_csv(summary_path) if summary_path.exists() else pd.DataFrame(columns=["config_id"])
     summary = summary[summary["config_id"].isin(passed)].copy()
     if not summary.empty:
         summary.insert(1, "audit_run_id", run_id)
@@ -86,9 +94,34 @@ def main() -> int:
             rt.to_csv(REPORT / "risk_tests.csv", index=False)
         rt_note = f"{int(ok.sum())} of {len(ok)} risk-test rows promoted"
 
-    print(json.dumps({"run_id": run_id, "trials_logged": int((trials['audit_run_id'] == run_id).sum()),
+    # Analysis tables: <run>/02_ml-modeler_table_<name>.csv -> report/<name>.csv, only with verdict
+    # "table:<name>" PASS, and only if every config_id they mention has PASS in trials_log.csv.
+    tables = {}
+    log_pass = set()
+    if log_path.exists():
+        lg = pd.read_csv(log_path)
+        log_pass = set(lg.loc[lg["audit_verdict"] == "PASS", "config_id"])
+    for p in sorted(run.glob("02_ml-modeler_table_*.csv")):
+        name = p.stem.removeprefix("02_ml-modeler_table_")
+        v = status.get(f"table:{name}", "MISSING")
+        if v != "PASS":
+            tables[name] = f"not promoted (verdict {v})"
+            continue
+        t = pd.read_csv(p)
+        ids = set()
+        for c in [c for c in t.columns if c.startswith("config_id")]:
+            ids |= set(t[c].dropna())
+        bad = sorted(ids - log_pass)
+        if bad:
+            tables[name] = f"not promoted (config_ids without PASS in trials_log: {bad})"
+            continue
+        t.insert(0, "audit_run_id", run_id)
+        t.to_csv(REPORT / f"{name}.csv", index=False)
+        tables[name] = f"promoted to report/{name}.csv ({len(t)} rows)"
+
+    print(json.dumps({"run_id": run_id, "trials_logged": n_logged,
                       "promoted": passed, "blocked": [c for c, v in status.items() if v != "PASS"],
-                      "risk_tests": rt_note}))
+                      "risk_tests": rt_note, "tables": tables}))
     return 0
 
 

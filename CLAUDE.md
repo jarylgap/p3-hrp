@@ -25,6 +25,11 @@ multi-agent system (LangGraph + Claude).
    other source of randomness).
 4. **Train once, load in the app.** The trained model is saved to `models/`. The app only loads it.
    The app never retrains.
+   *Clarification:* the app may apply the **frozen** method live, for ETFs and a date the user
+   chooses, by calling the audited functions in `src/` with the frozen configuration (252-day
+   window, single linkage, no tuning). That is applying a fixed method, not retraining. It must
+   reproduce the saved weights in `models/` exactly for the saved configuration on 2025-12-31,
+   and a test must check this.
 5. **Numbers come from tools.** Inside the app, every number shown comes from a Python tool call,
    never from an LLM.
 6. **Secrets.** API keys live only in `.env`, which git ignores, or in the host's secrets. Never
@@ -48,6 +53,8 @@ multi-agent system (LangGraph + Claude).
 | Date | Change | Scope | Reason |
 | --- | --- | --- | --- |
 | 2026-12-17 | First harness setup: 6 agents, 6 skills, `p3-harness` orchestrator, audit and promotion scripts | all | - |
+| 2026-12-17 | Analysis-only runs: T-bill rf series, sub-period / Sharpe-DSR / concentration tables, table promotion in `promote.py` | data-pipeline, walk-forward-backtest, leakage-audit, p3-harness | User asked for sub-periods, DSR (19 trials, T-bill rf) and concentration stats through gate B |
+| 2026-12-17 | Static scan resolves named seed constants (`seed(SEED)` with `SEED = 42` passes; other values FAIL; unresolvable names REVIEW) | leakage-audit `audit_checks.py` | False positive on `src/save_models.py` at gate A (rf) |
 
 ## Environment
 

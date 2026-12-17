@@ -297,13 +297,32 @@ def _py_files(*dirs):
             yield from (f for f in p.rglob("*.py") if ".venv" not in f.parts)
 
 
+SEED_ARG = re.compile(r"(?:random_state\s*=\s*|seed\s*\(\s*)([A-Za-z_]\w*)")
+
+
+def _seed_constant(text: str, ident: str):
+    """Value of a module-level `IDENT = <int>` in the same file; None if absent or not unique."""
+    vals = re.findall(rf"^{re.escape(ident)}\s*(?::\s*int\s*)?=\s*(\d+)\s*(?:#.*)?$", text, flags=re.M)
+    return int(vals[0]) if len(set(vals)) == 1 and len(vals) >= 1 else None
+
+
 def check_static() -> str:
     name = "static"
     hits = []
     for f in _py_files("src", "app", "notebooks"):
-        for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        text = f.read_text(encoding="utf-8", errors="replace")
+        for n, line in enumerate(text.splitlines(), 1):
             for pat, sev, why in PATTERNS:
                 if re.search(pat, line):
+                    m = SEED_ARG.search(line) if why in ("random_state not 42", "seed call not 42") else None
+                    if m:  # a named seed: resolve it to a constant in the same file
+                        val = _seed_constant(text, m.group(1))
+                        if val == 42:
+                            continue
+                        if val is None:
+                            sev, why = "REVIEW", f"seed given by name {m.group(1)!r}; could not resolve it to a constant in this file"
+                        else:
+                            why = f"{m.group(1)} = {val}, not 42"
                     hits.append({"file": str(f.relative_to(ROOT)), "line": n, "severity": sev, "why": why, "code": line.strip()[:160]})
     status = "FAIL" if any(h["severity"] == "FAIL" for h in hits) else ("REVIEW" if hits else "PASS")
     return out(name, status, hits)

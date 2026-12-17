@@ -32,6 +32,12 @@ Then hunt by reading `src/`:
 - **Costs:** headline metrics in `02_ml-modeler_summary.csv` computed on net returns; recompute at least one annualised volatility yourself from `returns.csv`.
 - **Statistics:** bootstrap seeded with 42 and resampling only out-of-sample net returns.
 
+### Gate A for the risk-free series
+Check `data/clean/rf_daily.parquet` against `data/raw/irx_raw.parquet`: index equals the ETF trading days; `rf_daily_d = IRX_{d-1}/100/252` with the previous available quote; forward-fill only from the past, on bond-market holidays; no back-fill; plausible range (0 to about 0.0002 per day). Verify the timing yourself by altering IRX quotes from *d* onwards.
+
+### Gate B for analysis tables
+Items are `table:<name>` (e.g. `table:subperiods`, `table:sharpe_dsr`, `table:concentration`), one verdict each. Recompute a sample of each table yourself from `report/returns_daily.csv`, `report/weights_monthly.csv` and `rf_daily.parquet`: sub-period dates and inclusive bounds, in-period drawdown, excess Sharpe on net returns minus the lagged rf, the DSR formula and N = 19, concentration statistics. Check that no table re-runs a backtest, uses data outside the audited files, or includes a config_id without PASS in `report/trials_log.csv`.
+
 ## Gate C — app (`app`, `static`)
 Script checks: no `.fit(`, `run_backtest(` or training in `app/`; no key in code or tracked files; `.env` and `.streamlit/secrets.toml` not tracked. Then confirm yourself: the app loads from `models/` and `report/` only (rule 4); every number shown on screen or in an agent answer comes from a tool's return value, and the LLM only chooses tools and writes words around them (rule 5); keys are read from `st.secrets` or the environment (rule 6).
 

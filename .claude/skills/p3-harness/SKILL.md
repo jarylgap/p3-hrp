@@ -40,6 +40,9 @@ The main session (you) is the orchestrator. Execution mode: **one-off subagents*
 
 Nothing reaches `report/` any other way. Never hand-edit a CSV in `report/`.
 
+### Analysis-only runs (tables from audited backtests)
+For statistics computed from already-promoted results (sub-periods, Sharpe/DSR, concentration; see the walk-forward skill), use a new run folder: new input data (e.g. the T-bill series) first goes through data-engineer and gate A in that run; then ml-modeler writes `02_ml-modeler_table_<name>.csv`; the auditor gives one verdict per `table:<name>`; then `promote.py` copies each PASS table to `report/<name>.csv`. No trials are logged, because no configuration is run.
+
 ## Step 3 — app (gate C)
 1. If `app/agents.md` does not exist, mark the step `blocked` and tell the user it is needed. Do not write it.
 2. `agent-engineer` (needs `app/agents.md`), then `app-builder`. These depend on each other's interface, so run them in order, not in parallel.
