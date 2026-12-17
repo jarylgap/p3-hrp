@@ -18,6 +18,7 @@
 
 ## Open items for the user
 - Default crisis drawdown limit on the slider is -35% (orchestrator's suggestion; not yet confirmed).
-- Model id `claude-sonnet-5-5` has not been checked against the live API; if the call fails the app still shows every tool number and the default fixed sentences.
+- Live model: the first live scenario run (2026-12-18) showed the model never answered, because `temperature=0` is rejected for `claude-sonnet-5-5`. `make_llm()` no longer sets temperature (one-line fix, limited audit PASS). Live rerun of H1, H2, H3, O1, O7: 5/5 PASS, 44 calls succeeded, about $0.40. O2-O6 were not rerun live (their live column shows the pre-fix failure). See `tests/scenarios.md` and `report/agent_tests.csv`.
+- Cosmetic leftovers in `app/agents/graph.py`: unused `TEMPERATURE` constant and a `make_llm()` docstring that still says "temperature 0" (left on purpose; the user allowed only the one-line change).
 - Optional (non-blocking from gate C): a general error handler / `showErrorDetails = false` in the Streamlit app.
 - After the app: figures, `report/prompt_log.md`, and the report (gate D). The report must state the gate C `report_must_state` points from the round 6 verdict.

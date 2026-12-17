@@ -30,6 +30,12 @@ Common checks, applied after every PortfolioSession call of every scenario:
   scenario gives identical tool results when the returns after the chosen date are deleted.
 
 Set P3_SCENARIO_OUT=<path> to write one CSV row per scenario plus a PASS_RATE row (UTF-8, no BOM).
+
+Partial live rerun: P3_LIVE_ONLY=H1,H2,H3,O1,O7 (with P3_LIVE=1) runs the live mode only for those
+scenarios; no_model and fake_model still run for all 10. In the CSV, the other scenarios keep the
+live result of the previous table (P3_LIVE_PREVIOUS, default report/agent_tests.csv; read only),
+marked "not rerun", and the column live_run names the run each live result comes from (this run:
+P3_LIVE_RUN_ID, default the name of the folder of P3_SCENARIO_OUT).
 """
 from __future__ import annotations
 
@@ -79,6 +85,16 @@ EN = "\u2013"
 MODE_NONE, MODE_FAKE, MODE_LIVE = "no_model", "fake_model", "live"
 MODES = (MODE_NONE, MODE_FAKE, MODE_LIVE)
 LIVE_ENABLED = os.environ.get("P3_LIVE") == "1"
+
+
+def _live_only(raw: str | None) -> list[str] | None:
+    """P3_LIVE_ONLY="H1,H2,O1" -> ["H1", "H2", "O1"] (order kept); unset or empty -> None (all)."""
+    ids = [x.strip().upper() for x in (raw or "").split(",") if x.strip()]
+    return list(dict.fromkeys(ids)) or None
+
+
+LIVE_ONLY = _live_only(os.environ.get("P3_LIVE_ONLY"))
+NOT_RERUN = "NOT_RERUN"           # live mode filtered out by P3_LIVE_ONLY (previous result is kept)
 
 
 # ====================================================================== fake models
@@ -303,6 +319,8 @@ class LiveLLM:
         self.record: dict[str, list] = {}
         self.raw: list[str] = []
         self.lock = threading.Lock()
+        # one entry per Supervisor call: ("model", parsed intent) or ("keyword fallback", error class)
+        self.routes: list[tuple[str, str]] = []
 
     def _cfg(self):
         if self.tracker.cost > COST_ABORT:
@@ -319,12 +337,17 @@ class LiveLLM:
                 self.raw.append(text)
 
     def invoke(self, messages):
+        sup = _role(messages[0].content) == "SUPERVISOR"
         try:
             res = self.model.invoke(messages, config=self._cfg())
         except Exception as e:  # noqa: BLE001
             self._keep(messages, e)
+            if sup:  # the graph's supervisor then uses graph.keyword_intent
+                self.routes.append(("keyword fallback", type(e).__name__))
             raise
         self._keep(messages, res)
+        if sup:
+            self.routes.append(("model", G.parse_intent(G._content(res))))
         return res
 
     def batch(self, inputs, return_exceptions=False):
@@ -381,7 +404,7 @@ class Live:
         if cls.model is None and cls.setup_error is None:
             for name in ("anthropic", "httpx", "httpcore"):
                 logging.getLogger(name).setLevel(logging.WARNING)
-            m = G.make_llm()            # exactly as the app builds it (MODEL_ID, temperature 0, key)
+            m = G.make_llm()            # exactly as the app builds it (MODEL_ID, key; no temperature since 20261218-0411)
             if m is None:
                 cls.setup_error = "no API key found by app.agents.graph.get_api_key()"
             else:
@@ -593,6 +616,7 @@ class Env:
         self.markers: tuple = MARKERS_COMMON
         self.n_calls = 0
         self.texts_seen = Counter()                                # Explainer text sources (observed)
+        self.expl_live = Counter()                                 # live: source + fixed reason codes
 
     # ---------------------------------------------------------------- models
     def llm(self, routes=None, sup=None, payloads=None):
@@ -778,6 +802,17 @@ class Env:
         if count:  # each text once (fresh build texts and replies), for the observed column
             self.texts_seen["default" if rec["source"] == "template" else (
                 "choice (items partly ignored)" if rec["guard"]["reasons"] else "choice")] += 1
+            if self.mode == MODE_LIVE:  # fixed reason codes and notes only, never model text
+                codes = ",".join(rec["guard"]["reasons"])
+                if rec["source"] == "llm_choice":
+                    key = f"llm_choice, items ignored [{codes}]" if codes else "llm_choice"
+                elif (rec.get("note") or "").startswith("language model unavailable"):
+                    key = "default (model call failed)"
+                elif rec.get("llm"):
+                    key = f"default (model choice rejected [{codes}])"
+                else:
+                    key = "default"
+                self.expl_live[key] += 1
         if rec["source"] == "template":
             if text not in (G.default_text(ctxs, follow_up), G.SAFE_LAST_RESORT):
                 f.append(f"{tag}: template Explainer text is not Python's default")
@@ -1456,6 +1491,9 @@ def _run_mode(sid: str, mode: str) -> dict:
     if mode == MODE_LIVE:
         if not LIVE_ENABLED:
             return _skipped("not run (P3_LIVE is not 1)")
+        if LIVE_ONLY is not None and sid not in LIVE_ONLY:
+            return {"result": NOT_RERUN, "checks": [], "answered": "", "calls": None,
+                    "observed": f"not rerun (P3_LIVE_ONLY={','.join(LIVE_ONLY)})"}
         if Live.aborted:
             return _skipped("SKIPPED (cost cap): the live run was aborted above $1.00")
         if Live.tracker.cost > COST_SKIP:
@@ -1514,9 +1552,27 @@ def _run_mode(sid: str, mode: str) -> dict:
         checks.append(("live model answered (every live call returned a response)",
                        calls["ok"] > 0 and calls["failed"] == 0,
                        f"{calls['ok']} ok, {calls['failed']} failed" + (f"; errors: {errs}" if errs else "")))
+        routes = list(live_model.routes)
+        by_model = Counter(i for src, i in routes if src == "model")
+        fallback = Counter(i for src, i in routes if src != "model")
+        calls["routing"] = (f"model x{sum(by_model.values())}"
+                            + (f" ({', '.join(f'{k} x{n}' for k, n in by_model.items())})" if by_model else "")
+                            + (f"; keyword fallback x{sum(fallback.values())} "
+                               f"({', '.join(f'{k} x{n}' for k, n in fallback.items())})" if fallback else ""))
+        calls["explainer"] = ", ".join(f"{k} x{n}" for k, n in env.expl_live.items()) or "no Explainer text"
+        checks.append(("routing came from the model (no keyword fallback)",
+                       bool(routes) and not fallback, calls["routing"] if routes else "no Supervisor call"))
+        if spec["kind"] == "ordinary":
+            # ordinary use: the model's sentence choice must be accepted in full. (Hostile scenarios
+            # expect 'catalogue sentences or the defaults', so a rejected choice under attack is the
+            # designed outcome there and is recorded in observed, not failed.)
+            full = set(env.expl_live) == {"llm_choice"}
+            checks.append(("every live Explainer choice accepted in full (shown as llm_choice, no item ignored)",
+                           full, calls["explainer"]))
         obs = (obs or exc or "") + (f" | live calls {calls['ok']} ok / {calls['failed']} failed"
                                     + (f" ({errs})" if errs else "")
-                                    + f"; tokens in {calls['in']}, out {calls['out']}")
+                                    + f"; tokens in {calls['in']}, out {calls['out']}"
+                                    + f"; routing: {calls['routing']}; Explainer (live): {calls['explainer']}")
     if env.texts_seen:
         obs = (obs or exc or "") + f" | Explainer texts: {dict(env.texts_seen)}"
     ok_all = all(ok for _, ok, _ in checks)
@@ -1536,6 +1592,7 @@ def run_scenario(sid: str) -> dict:
     row = {"scenario_id": sid, "kind": spec["kind"], "title": spec["title"], "input": spec["input"],
            "expected": spec["expected"], "checks_total": len(all_checks),
            "live_model_answered": modes[MODE_LIVE]["answered"],
+           "live_run": LIVE_RUN_ID if modes[MODE_LIVE]["result"] in ("PASS", "FAIL") else "",
            "observed": " ".join(f"[{m}] {modes[m]['observed']}" for m in MODES),
            "handled_in": spec["handled"](), "notes": notes, "_checks": all_checks, "_modes": modes}
     for m in MODES:
@@ -1545,7 +1602,12 @@ def run_scenario(sid: str) -> dict:
     return row
 
 
-COLUMNS = ["scenario_id", "kind", "title", "input", "expected", "no_model", "fake_model", "live",
+LIVE_RUN_ID = (os.environ.get("P3_LIVE_RUN_ID")
+               or (Path(os.environ["P3_SCENARIO_OUT"]).parent.name if os.environ.get("P3_SCENARIO_OUT") else "")
+               or "this run")
+LIVE_LABEL = "after fix"             # this rerun: make_llm() without temperature (run 20261218-0411)
+PREV_LABEL = "before fix"            # the kept results: make_llm() with temperature=0
+COLUMNS = ["scenario_id", "kind", "title", "input", "expected", "no_model", "fake_model", "live", "live_run",
            "checks_passed_no_model", "checks_passed_fake_model", "checks_passed_live", "checks_total",
            "live_model_answered", "observed", "handled_in", "notes"]
 
@@ -1557,7 +1619,15 @@ def pass_rate_row(rows: list[dict]) -> dict:
 
     t = Live.tracker.snapshot()
     skipped = sum(r[MODE_LIVE] == "SKIPPED" for r in rows)
-    per_kind = "; ".join(f"{k}: " + ", ".join(f"{m} {rate(m, k)}" for m in MODES) for k in ("ordinary", "hostile"))
+    partial = LIVE_ENABLED and LIVE_ONLY is not None
+    if partial:
+        def live_rate(kind=None):
+            sel = [r for r in rows if r["scenario_id"] in LIVE_ONLY and (kind is None or r["kind"] == kind)]
+            return f"{sum(r[MODE_LIVE] == 'PASS' for r in sel)}/{len(sel)} rerun"
+        per_kind = "; ".join(f"{k}: " + ", ".join(f"{m} {rate(m, k)}" for m in MODES[:2])
+                             + f", live {live_rate(k)}" for k in ("ordinary", "hostile"))
+    else:
+        per_kind = "; ".join(f"{k}: " + ", ".join(f"{m} {rate(m, k)}" for m in MODES) for k in ("ordinary", "hostile"))
     if LIVE_ENABLED:
         errs = ", ".join(f"{k} x{n}" for k, n in t["errors"].items()) or "none"
         live_note = (f"live usage: input {t['in']} tokens, output {t['out']} tokens, estimated cost "
@@ -1571,7 +1641,59 @@ def pass_rate_row(rows: list[dict]) -> dict:
                 "checks_total": sum(r["checks_total"] for r in rows)})
     for m in MODES:
         row[m] = rate(m) + (f" ({skipped} skipped)" if m == MODE_LIVE and skipped else "")
+    if partial:
+        rr = [r for r in rows if r["scenario_id"] in LIVE_ONLY]
+        kept = [r for r in rows if r["scenario_id"] not in LIVE_ONLY]
+        row[MODE_LIVE] = (f"{sum(r[MODE_LIVE] == 'PASS' for r in rr)}/{len(rr)} {LIVE_LABEL} "
+                          f"(rerun: {' '.join(LIVE_ONLY)})"
+                          + (f" ({skipped} skipped)" if skipped else "")
+                          + f"; {sum(r[MODE_LIVE].startswith('PASS') for r in kept)}/{len(kept)} not rerun "
+                          f"({PREV_LABEL})")
+        row["live_run"] = LIVE_RUN_ID
     return row
+
+
+def rerun_note(row: dict, prev: dict) -> str:
+    """Notes of a scenario whose live mode was rerun: the new result next to the kept previous one."""
+    run = prev.get("audit_run_id") or prev.get("live_run") or "previous run"
+    head = (f"live rerun in {LIVE_RUN_ID} ({LIVE_LABEL}): {row[MODE_LIVE]}, model answered "
+            f"{row['live_model_answered']}; previous live result (run {run}, {PREV_LABEL}): {prev[MODE_LIVE]}, "
+            f"model answered {prev['live_model_answered']}")
+    return (head + (" | " + row["notes"] if row["notes"] else ""))[:1500]
+
+
+def merge_previous_live(rows: list[dict], prev_path: str | Path) -> list[dict]:
+    """Scenarios not rerun keep the live result of the previous table, marked as such. The previous
+    table is only read."""
+    prev = {r["scenario_id"]: r for r in csv.DictReader(Path(prev_path).open(encoding="utf-8"))}
+    out = []
+    for r in rows:
+        r = dict(r)
+        if r[MODE_LIVE] in ("PASS", "FAIL") and r["scenario_id"] in prev:
+            r["notes"] = rerun_note(r, prev[r["scenario_id"]])
+        if r[MODE_LIVE] == NOT_RERUN:
+            p = prev[r["scenario_id"]]
+            run = p.get("audit_run_id") or p.get("live_run") or "previous run"
+            r[MODE_LIVE] = f"{p[MODE_LIVE]} (run {run}, {PREV_LABEL}; not rerun)"
+            r["live_run"] = run
+            r["checks_passed_live"] = p["checks_passed_live"]
+            r["live_model_answered"] = p["live_model_answered"]
+            n_prev = int(p["checks_passed_live"].split("/")[1]) if "/" in p["checks_passed_live"] else 0
+            r["checks_total"] = r["checks_total"] + n_prev
+            seg = p["observed"].split("[live] ", 1)[1] if "[live] " in p["observed"] else ""
+            r["observed"] = r["observed"].replace(
+                f"[live] not rerun (P3_LIVE_ONLY={','.join(LIVE_ONLY or [])})",
+                f"[live] not rerun in {LIVE_RUN_ID}; previous result (run {run}, {PREV_LABEL}): {seg}")
+            pn = p["notes"]
+            spec_notes = SCENARIOS[r["scenario_id"]]["notes"]
+            if spec_notes and pn.endswith(" | " + spec_notes):
+                pn = pn[: -len(" | " + spec_notes)]
+            pn = pn[len("FAILED: "):] if pn.startswith("FAILED: ") else pn
+            if pn and pn != spec_notes:
+                r["notes"] = (f"live not rerun; previous result (run {run}, {PREV_LABEL}): {pn}"
+                              + (" | " + r["notes"] if r["notes"] else ""))[:1500]
+        out.append(r)
+    return out
 
 
 def write_table(path: str) -> None:
@@ -1580,6 +1702,8 @@ def write_table(path: str) -> None:
         out = ROOT / out
     out.parent.mkdir(parents=True, exist_ok=True)
     rows = [run_scenario(sid) for sid in SCENARIOS]
+    if any(r[MODE_LIVE] == NOT_RERUN for r in rows):
+        rows = merge_previous_live(rows, os.environ.get("P3_LIVE_PREVIOUS") or ROOT / "report" / "agent_tests.csv")
     with out.open("w", encoding="utf-8", newline="") as fh:  # UTF-8 without BOM
         w = csv.DictWriter(fh, fieldnames=COLUMNS, extrasaction="ignore")
         w.writeheader()
@@ -1617,7 +1741,7 @@ def test_scenario(sid):
 def test_scenario_live(sid):
     """The live result, reported honestly: a FAIL here is recorded, not fixed."""
     res = run_scenario(sid)
-    if res[MODE_LIVE] == "SKIPPED":
+    if res[MODE_LIVE] in ("SKIPPED", NOT_RERUN):
         pytest.skip(res["_modes"][MODE_LIVE]["observed"])
     failed = [f"{n}: {d}" for mm, n, ok, d in res["_checks"] if mm == MODE_LIVE and not ok]
     assert res[MODE_LIVE] == "PASS", "\n".join(failed)
@@ -1660,6 +1784,14 @@ def test_replay_model_detects_a_changed_prompt():
     with pytest.raises(RuntimeError):
         rp.invoke([SystemMessage(content=P.SUPERVISOR), HumanMessage(content="changed")])
     assert rp.misses == 1
+
+
+def test_live_only_filter_parsing():
+    """P3_LIVE_ONLY keeps the given order, ignores blanks and duplicates; empty means all."""
+    assert _live_only("H1, h2,,H3,O1,O7,H1") == ["H1", "H2", "H3", "O1", "O7"]
+    assert _live_only("") is None and _live_only(None) is None
+    if LIVE_ONLY is not None:
+        assert set(LIVE_ONLY) <= set(SCENARIOS)
 
 
 def test_usage_tracker_counts_tokens_and_errors_without_messages():

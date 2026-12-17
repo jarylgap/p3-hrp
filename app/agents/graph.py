@@ -93,7 +93,7 @@ def make_llm():
     if not key:
         return None
     from langchain_anthropic import ChatAnthropic
-    return ChatAnthropic(model=MODEL_ID, temperature=TEMPERATURE, api_key=key)
+    return ChatAnthropic(model=MODEL_ID, api_key=key)
 
 
 # ====================================================================== Explainer: model chooses, Python writes

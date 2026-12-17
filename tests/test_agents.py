@@ -361,7 +361,7 @@ def test_make_llm_key_handling(monkeypatch):
     assert G.build_graph() is not None  # compiles and would run without an LLM
     monkeypatch.setenv("ANTHROPIC_API_KEY", "placeholder-for-test")  # not a real key, no call made
     llm = G.make_llm()
-    assert llm.model == G.MODEL_ID == "claude-sonnet-5-5" and llm.temperature == 0
+    assert llm.model == G.MODEL_ID == "claude-sonnet-5-5" and llm.temperature is None  # claude-sonnet-5-5 rejects any non-default temperature
 
 
 def test_follow_up_question_routes_to_explainer():

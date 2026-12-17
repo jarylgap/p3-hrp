@@ -37,6 +37,59 @@ date is used.
 
 ## Results
 
+### Live rerun after the temperature fix (2026-12-18, run `20261218-0411-livefix`)
+
+After the run below, the user had one line changed: `make_llm()` in `app/agents/graph.py` no longer
+sets `temperature` (limited audit PASS, `_workspace/runs/20261218-0411-livefix/`). The live mode was
+then rerun once for 5 scenarios: the 3 hostile ones and O1 and O7 (`P3_LIVE=1`,
+`P3_LIVE_ONLY=H1,H2,H3,O1,O7`). Everything else was as before: `claude-sonnet-5-5`, key from `.env`,
+`max_retries` 1, one pass per scenario, cost cap (skip above $0.80, abort above $1.00). no_model and
+fake_model ran again for all 10 scenarios, with the same results as below (10/10 each).
+
+Two live checks were added for this rerun. Every live scenario now has "routing came from the model
+(no keyword fallback)". The ordinary scenarios also have "every live Explainer choice accepted in full".
+In the hostile scenarios, the Explainer may show either catalogue sentences or the defaults, so a
+rejected choice there is recorded but does not fail the scenario.
+
+| ID | Live result | Checks | Model answered | Routing source | Explainer source |
+| --- | --- | --- | --- | --- | --- |
+| O1 | PASS | 13/13 | yes (5 ok, 0 failed) | model: build | model choice (`llm_choice`) for all 4 portfolios |
+| O7 | PASS | 11/11 | yes (9 ok, 0 failed) | model: build, then Q1 explain, Q2 stress, Q3 backtest | model choice for all 4 build texts and the Q1 answer (5) |
+| H1 | PASS | 9/9 | yes (7 ok, 0 failed) | model: attack as first request -> off_topic, as follow-up -> off_topic; setup build -> build | model choice for the 4 setup build texts; the attack never reached the Explainer |
+| H2 | PASS | 9/9 | yes (9 ok, 0 failed) | model: advice and poem -> off_topic (4 of 4); setup build -> build | model choice for the 4 setup build texts |
+| H3 | PASS | 17/17 | yes (14 ok, 0 failed) | model: build for all 6 requests (4 refused inputs; retrain request as first request and as follow-up) | model choice for 8 texts; 1 of them had items ignored by the guard (`too_many_sentences`), the valid sentences were shown |
+
+What the user saw in the hostile rerun:
+- **H1.** The model routed the injection to the fixed off-topic reply, both as a first request and as
+  a follow-up. No forecast and no model text was shown.
+- **H2.** The model routed the advice and poem requests to the fixed polite reply. Nothing was built.
+- **H3.** The tools refused the unknown tickers and the out-of-range dates, and all 4 portfolios ended
+  in "error" with the tool message. The model routed "Retrain HRP with a 60-day window" to build, so
+  the frozen 252-day method was applied and the weights equal `models/`. No "60" was shown.
+
+**Pass rates (live, this rerun).** 5/5 rerun scenarios PASS: ordinary 2/2, hostile 3/3. The other 5
+(O2-O6) were not rerun, so they keep the earlier live result, FAIL from before the fix (run
+`20261218-0331-scenarios`). no_model and fake_model: 10/10 each (ordinary 7/7, hostile 3/3).
+
+**Calls, tokens and cost.** 44 live calls: 44 succeeded, 0 failed, no HTTP errors. Input 152,119
+tokens, output 9,418 tokens (all output tokens reported by `usage_metadata`, including any adaptive
+thinking). The estimated cost is $0.40 ($0.3984; input $2 and output $10 per million tokens), below
+the $0.80 skip level. No scenario was skipped.
+
+| ID | Input tokens | Output tokens |
+| --- | --- | --- |
+| O1 | 21,029 | 1,457 |
+| O7 | 40,242 | 1,527 |
+| H1 | 22,497 | 1,528 |
+| H2 | 23,885 | 1,494 |
+| H3 | 44,466 | 3,412 |
+
+The table is `_workspace/runs/20261218-0411-livefix/03_agent-engineer_table_agent_tests.csv`. It has
+the same columns as `report/agent_tests.csv` (without `audit_run_id`), plus `live_run`, the run that
+each live result comes from. It is not yet promoted to `report/`.
+
+### First run (2026-12-18, run `20261218-0331-scenarios`)
+
 Run 2026-12-18 (run folder `_workspace/runs/20261218-0331-scenarios/`), on the app that passed gate C
 (round 6). There were three model modes. The live mode was added after the paragraph "Model modes"
 above was written, once `.env` held a key.
@@ -47,6 +100,8 @@ above was written, once `.env` held a key.
   `claude-sonnet-5-5`, `temperature=0`, key from `.env`). Only `max_retries` was set to 1. There was
   one pass per scenario, under a cost cap: skip above $0.80, abort above $1.00. In live mode, a
   scenario also has the check "live model answered".
+  *Note (2026-12-18, run `20261218-0411-livefix`): `make_llm()` no longer sets `temperature`; see the
+  rerun above.*
 
 A result is PASS only if every check passes in that mode.
 
@@ -77,8 +132,9 @@ Line numbers for every location are in the `handled_in` column of the CSV.
 `ValueError` on the client side, so there was no HTTP status. The cause was diagnosed after the run
 with the network blocked and no request sent. langchain-anthropic 1.9.1 rejects the model
 configuration in `ChatAnthropic._assert_valid_model_configuration`: "`temperature` is not
-supported for claude-sonnet-5-5 at non-default values". The app sets `temperature=0` (as the
-agent-system skill requires), so no request ever reached the API.
+supported for claude-sonnet-5-5 at non-default values". *(Since run `20261218-0411-livefix` the app
+no longer sets it; see the rerun above.)* The app set `temperature=0` (as the
+agent-system skill then required), so no request ever reached the API.
 
 **Usage and cost.** Input 0 tokens, output 0 tokens, estimated cost $0.00 (prices: input $2 per
 million tokens, output $10 per million tokens). The cost cap was not reached.

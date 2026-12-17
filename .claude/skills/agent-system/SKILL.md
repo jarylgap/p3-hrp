@@ -20,7 +20,7 @@ Every number the user sees comes from a Python tool call, never from the LLM. Bu
 - `app/agents/graph.py` — the LangGraph `StateGraph`, built by `build_graph(llm=None)` so tests can pass a fake LLM.
 - `app/tools.py` — the tools and their docstrings (the LLM sees the docstrings); tests in `tests/test_tools.py`.
 - `app/agents/prompts.py` — system prompts from `app/agents.md`.
-- Model: `ChatAnthropic` from `langchain-anthropic`. Use a current Claude model ID, set in one constant so it is easy to change, with `temperature=0`.
+- Model: `ChatAnthropic` from `langchain-anthropic`. Use a current Claude model ID, set in one constant so it is easy to change. Do not set `temperature`, `top_p` or `top_k`: `claude-sonnet-5-5` rejects non-default values (langchain-anthropic refuses before sending). Determinism does not matter for safety here, because no model text is shown.
 
 ## Keys (rule 6)
 Read `ANTHROPIC_API_KEY` from the environment (loaded by `python-dotenv` locally, from `st.secrets` on Streamlit Cloud). Never put a key in code, tests, logs or the run folder. If the key is missing, the app must show a clear message and still display the tool-computed numbers.
