@@ -18,6 +18,7 @@ venv/
 # Data (re-downloadable; keep folder placeholders)
 data/raw/*
 data/clean/*
+!data/clean/*.parquet
 !data/raw/.gitkeep
 !data/clean/.gitkeep
 
