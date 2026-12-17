@@ -1,0 +1,133 @@
+{
+  "run_id": "20261217-2139-backtest",
+  "git_commit": "1ac8a296712870bde0329ceb0e5fb1125dec2914",
+  "git_untracked_or_modified_src": [],
+  "created_utc": "2026-12-17T13:11:47+00:00",
+  "estimation_date": "2025-12-31",
+  "estimation_rule": "weights = src.backtest.weights_at(returns, estimation_date, config): last `window` trading days ending at estimation_date, inclusive",
+  "seed": 42,
+  "data_sha256": {
+    "data/clean/returns.parquet": "01e4c903fa78affbca2b86506675ba355033ed3fa0447a1889bbf2b261aa1ce2"
+  },
+  "src_sha256": {
+    "__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "backtest.py": "103c01986f8aa2c2eaffc266b5f0ad942f7c8abd0e24e130a503cd339ffff27b",
+    "data.py": "d4acfbd00bf4b90a23e3bb85ccd332f635e1a69ca9bc78079879fd6ee0b0a9ac",
+    "denoise.py": "4c4aeb05c91acd0846d1e1d22b77e5773905a9d3607736e1fda8820ec019d948",
+    "portfolio.py": "6cda49efe390898f16cfc9af22af75eb98e0a06edcd4f44a73551edc0c36da49",
+    "run_step2.py": "1a303ab0c739404e96432aa84d2c52f0675556980bd92b8197b8f60076088a35"
+  },
+  "versions": {
+    "python": "3.12.10",
+    "pandas": "3.1.2",
+    "numpy": "2.5.5",
+    "joblib": "1.6.0"
+  },
+  "files": [
+    {
+      "file": "equal_weight_none_w252_ade97d18.joblib",
+      "config_id": "equal_weight_none_w252_ade97d18",
+      "role": "primary",
+      "method": "equal_weight",
+      "denoise": "none",
+      "window": 252,
+      "estimation_date": "2025-12-31",
+      "last_backtest_rebalance": "2025-11-28",
+      "run_id": "20261217-2139-backtest",
+      "git_commit": "1ac8a296712870bde0329ceb0e5fb1125dec2914",
+      "audit_verdict": "PASS",
+      "sha256": "418086203fdbd2d1adf76540c8d865e517ce277d2414af705d7f51217fed6cfa",
+      "size_bytes": 3956
+    },
+    {
+      "file": "min_variance_none_w252_fed9946e.joblib",
+      "config_id": "min_variance_none_w252_fed9946e",
+      "role": "primary",
+      "method": "min_variance",
+      "denoise": "none",
+      "window": 252,
+      "estimation_date": "2025-12-31",
+      "last_backtest_rebalance": "2025-11-28",
+      "run_id": "20261217-2139-backtest",
+      "git_commit": "1ac8a296712870bde0329ceb0e5fb1125dec2914",
+      "audit_verdict": "PASS",
+      "sha256": "f77ad17492e661583a75f0c0f37427775a7d351780056ed417dcb77fb0d98987",
+      "size_bytes": 4052
+    },
+    {
+      "file": "min_variance_rmt_w252_92daf587.joblib",
+      "config_id": "min_variance_rmt_w252_92daf587",
+      "role": "primary",
+      "method": "min_variance",
+      "denoise": "rmt",
+      "window": 252,
+      "estimation_date": "2025-12-31",
+      "last_backtest_rebalance": "2025-11-28",
+      "run_id": "20261217-2139-backtest",
+      "git_commit": "1ac8a296712870bde0329ceb0e5fb1125dec2914",
+      "audit_verdict": "PASS",
+      "sha256": "282a3b48e843779eeb7f6c857cd47e2c892dbdf96cbdcbadb9cdcbe1e4307334",
+      "size_bytes": 4356
+    },
+    {
+      "file": "hrp_none_w252_2c28a4c1.joblib",
+      "config_id": "hrp_none_w252_2c28a4c1",
+      "role": "primary",
+      "method": "hrp",
+      "denoise": "none",
+      "window": 252,
+      "estimation_date": "2025-12-31",
+      "last_backtest_rebalance": "2025-11-28",
+      "run_id": "20261217-2139-backtest",
+      "git_commit": "1ac8a296712870bde0329ceb0e5fb1125dec2914",
+      "audit_verdict": "PASS",
+      "sha256": "f1753c5bc2692aff0c9a7a8fe2cabb68b2f4fd4a098634c735b3c4221ae4aaf0",
+      "size_bytes": 3972
+    },
+    {
+      "file": "hrp_rmt_w252_d8b36252.joblib",
+      "config_id": "hrp_rmt_w252_d8b36252",
+      "role": "primary",
+      "method": "hrp",
+      "denoise": "rmt",
+      "window": 252,
+      "estimation_date": "2025-12-31",
+      "last_backtest_rebalance": "2025-11-28",
+      "run_id": "20261217-2139-backtest",
+      "git_commit": "1ac8a296712870bde0329ceb0e5fb1125dec2914",
+      "audit_verdict": "PASS",
+      "sha256": "f9429531076fd56dce69f65fd3e6669c586cc9effef873350647232202261e8e",
+      "size_bytes": 4260
+    },
+    {
+      "file": "nco_none_w252_9b600580.joblib",
+      "config_id": "nco_none_w252_9b600580",
+      "role": "primary",
+      "method": "nco",
+      "denoise": "none",
+      "window": 252,
+      "estimation_date": "2025-12-31",
+      "last_backtest_rebalance": "2025-11-28",
+      "run_id": "20261217-2139-backtest",
+      "git_commit": "1ac8a296712870bde0329ceb0e5fb1125dec2914",
+      "audit_verdict": "PASS",
+      "sha256": "3e2bce14f21c94a83f6804398c4599f21e1b578c544ecb37d290a09c7cb3947a",
+      "size_bytes": 4100
+    },
+    {
+      "file": "nco_rmt_w252_e699be6e.joblib",
+      "config_id": "nco_rmt_w252_e699be6e",
+      "role": "primary",
+      "method": "nco",
+      "denoise": "rmt",
+      "window": 252,
+      "estimation_date": "2025-12-31",
+      "last_backtest_rebalance": "2025-11-28",
+      "run_id": "20261217-2139-backtest",
+      "git_commit": "1ac8a296712870bde0329ceb0e5fb1125dec2914",
+      "audit_verdict": "PASS",
+      "sha256": "3ec0b74c11f0b624dbbcdfb9861a051e036b8c4bc60aba296f747a4cd32792a4",
+      "size_bytes": 4388
+    }
+  ]
+}

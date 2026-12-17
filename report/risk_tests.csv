@@ -1,0 +1,5 @@
+audit_run_id,comparison,config_id_a,config_id_b,vol_diff,ci_low,ci_high,n_days
+20261217-2139-backtest,hrp_vs_min_variance (denoise=none),hrp_none_w252_2c28a4c1,min_variance_none_w252_fed9946e,0.0045114204751520596,0.003635355902102511,0.005434379046178476,5263
+20261217-2139-backtest,hrp_vs_min_variance (denoise=rmt),hrp_rmt_w252_d8b36252,min_variance_rmt_w252_92daf587,0.004710179325371662,0.0038588323238225113,0.005593891051402724,5263
+20261217-2139-backtest,hrp_vs_equal_weight (hrp denoise=none),hrp_none_w252_2c28a4c1,equal_weight_none_w252_ade97d18,-0.11197526770719379,-0.13239805561637788,-0.09300310882588154,5263
+20261217-2139-backtest,hrp_vs_equal_weight (hrp denoise=rmt),hrp_rmt_w252_d8b36252,equal_weight_none_w252_ade97d18,-0.11173875681168897,-0.13205898811930772,-0.09280813709815611,5263
