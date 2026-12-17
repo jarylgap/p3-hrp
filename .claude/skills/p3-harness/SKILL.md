@@ -47,7 +47,8 @@ For statistics computed from already-promoted results (sub-periods, Sharpe/DSR, 
 1. If `app/agents.md` does not exist, mark the step `blocked` and tell the user it is needed. Do not write it.
 2. `agent-engineer` (needs `app/agents.md`), then `app-builder`. These depend on each other's interface, so run them in order, not in parallel.
 3. `leakage-auditor`, gate C. Same BLOCK loop, at most 3 rounds.
-4. On PASS: show the user the deploy checklist from app-builder's notes and **ask before any deploy**. The user deploys at share.streamlit.io and pastes the key only into Streamlit Cloud's secrets.
+4. Agent scenario results (spec `tests/scenarios.md`): agent-engineer writes `03_agent-engineer_table_<name>.csv` in a run folder; the auditor gives a gate C verdict with item `table:<name>`; then `promote.py --run <run folder> --gate C` copies each PASS table to `report/<name>.csv`.
+5. On PASS: show the user the deploy checklist from app-builder's notes and **ask before any deploy**. The user deploys at share.streamlit.io and pastes the key only into Streamlit Cloud's secrets.
 
 ## Step 4 — report (gate D)
 1. Requires `report/results_summary.csv` from a gate-B promotion.

@@ -33,11 +33,39 @@ def upsert(path: Path, new: pd.DataFrame, key: str) -> None:
     new.to_csv(path, index=False)
 
 
+def promote_gate_c_tables(run: Path, run_id: str) -> int:
+    """Gate C tables (agent scenario results): <run>/03_agent-engineer_table_<name>.csv ->
+    report/<name>.csv, only when <run>/03_leakage-auditor_verdict.json is a gate C verdict with
+    item "table:<name>" = PASS. No trials are logged (no configuration is run)."""
+    verdict = json.loads((run / "03_leakage-auditor_verdict.json").read_text(encoding="utf-8"))
+    if verdict.get("gate") != "C":
+        sys.exit("verdict is not for gate C")
+    status = {it["id"]: it["verdict"] for it in verdict["items"]}
+    REPORT.mkdir(exist_ok=True)
+    tables = {}
+    for p in sorted(run.glob("03_agent-engineer_table_*.csv")):
+        name = p.stem.removeprefix("03_agent-engineer_table_")
+        v = status.get(f"table:{name}", "MISSING")
+        if v != "PASS":
+            tables[name] = f"not promoted (verdict {v})"
+            continue
+        t = pd.read_csv(p)
+        t.insert(0, "audit_run_id", run_id)
+        t.to_csv(REPORT / f"{name}.csv", index=False)
+        tables[name] = f"promoted to report/{name}.csv ({len(t)} rows)"
+    print(json.dumps({"run_id": run_id, "gate": "C", "tables": tables}))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", type=Path, required=True)
-    run = ap.parse_args().run
+    ap.add_argument("--gate", choices=["B", "C"], default="B")
+    args = ap.parse_args()
+    run = args.run
     run_id = run.name
+    if args.gate == "C":
+        return promote_gate_c_tables(run, run_id)
     verdict = json.loads((run / "02_leakage-auditor_verdict.json").read_text())
     if verdict.get("gate") != "B":
         sys.exit("verdict is not for gate B")
