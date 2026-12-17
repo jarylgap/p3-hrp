@@ -38,6 +38,17 @@ multi-agent system (LangGraph + Claude).
 10. **Trials log.** Every configuration ever tried is recorded in `report/trials_log.csv`. This
     includes failed and discarded ones.
 
+## Harness: P3 HRP vs mean-variance
+
+**Goal:** answer whether HRP gives lower out-of-sample risk than minimum-variance and 1/N on 20 ETFs (2005-2025), with every result passing the leakage-auditor before it reaches `report/`.
+
+**When to use:** to run or re-run any P3 stage (data, backtest, audit, app, deploy preparation, report), use the `p3-harness` skill. Answer status questions and unrelated edits directly.
+
+**Change log:**
+| Date | Change | Scope | Reason |
+| --- | --- | --- | --- |
+| 2026-12-17 | First harness setup: 6 agents, 6 skills, `p3-harness` orchestrator, audit and promotion scripts | all | - |
+
 ## Environment
 
 - Python 3.12, virtual environment in `.venv/`
