@@ -39,6 +39,8 @@ def _texts(at: AppTest) -> str:
 def test_starts_without_key_and_shows_banner():
     at = _run()
     assert any("language model is unavailable" in w.value for w in at.warning)
+    banner = " ".join(w.value for w in at.warning)
+    assert "default fixed sentences" in banner and "switched off" not in banner
     assert len(at.tabs) == 2
     assert at.tabs[0].label == "Portfolio Builder" and at.tabs[1].label == "Backtest results"
     assert len(at.multiselect[0].value) == 20  # default: all 20 ETFs
@@ -171,3 +173,65 @@ def test_shy_note_fallback_shows_file_values_without_arithmetic():
     assert "eq_a" in note and "eq_b" in note
     assert "0.4" not in note and "0.06" not in note and "0.09" not in note  # mean of each column
     assert "%" not in note
+
+
+def test_template_texts_are_visible_and_ordered():
+    """Without a key every text is a template: stress, explanation, risk and proposal must be on screen."""
+    at = _run()
+    at.button[0].click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    flat = _flatten(at)
+    fixed = "(fixed sentence, values from tools)"
+    names = "(fixed sentence, names from tools)"
+    for label in ("Stress", "Risk", "Allocation agent"):
+        assert any(s.startswith(f"**{label}** {fixed}") for s in flat), label
+    assert any(s.startswith(f"**Explanation** {names}") for s in flat)
+    assert not any(s.startswith(f"**Explanation** {fixed}") for s in flat)
+    assert any("illustrative replay" in s.lower() and s.startswith("**Stress**") for s in flat)
+    assert not any("written by the language model" in s for s in flat)
+    assert not [w for w in at.warning if "🚩" in str(w.icon)]
+    # order: veto message, then the rejected portfolio's risk text, then the proposal and its text
+    veto = next(i for i, s in enumerate(flat) if "vetoed by the Risk agent" in s)
+    risk = next(i for i, s in enumerate(flat) if i > veto and s.startswith("**Risk** " + fixed))
+    prop = next(i for i, s in enumerate(flat) if s.startswith("**Proposal for"))
+    prop_text = next(i for i, s in enumerate(flat) if s.startswith("**Allocation agent** " + fixed))
+    assert veto < risk < prop < prop_text
+
+
+def test_stress_follow_up_answer_is_shown():
+    at = _run()
+    at.button[0].click().run()
+    # resolve every pending decision so the follow-up box appears
+    for _ in range(12):
+        btns = [b for b in at.button if b.label in ("Decline", "Reject")]
+        if not btns:
+            break
+        btns[0].click().run()
+    if not [t for t in at.text_input if t.key == "followup"]:
+        pytest.skip("follow-up box not shown for this selection")
+    [t for t in at.text_input if t.key == "followup"][0].input("What happened in the 2008 crisis replay?")
+    [b for b in at.button if b.label == "Ask"][0].click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert "You asked:" in " ".join(str(m.value) for m in at.markdown)
+
+
+def test_labels_in_source_never_say_the_model_wrote_text():
+    src = Path(APP).read_text(encoding="utf-8")
+    assert "fixed sentences chosen by the language model, names from tools" in src
+    assert "written by the language model" not in src
+    assert "The model's choice was not valid, so the default fixed sentences are shown." in src
+
+
+def test_llm_choice_text_shows_its_label_with_a_fake_llm(monkeypatch):
+    """A fake model injected through graph.make_llm: the Explainer text is rendered by Python."""
+    from tests.test_agents import FakeLLM
+    monkeypatch.setattr(G, "get_api_key", lambda: "placeholder-not-a-key")
+    monkeypatch.setattr(G, "make_llm", lambda: FakeLLM())
+    at = _run()
+    assert not any("default fixed sentences" in w.value for w in at.warning)
+    at.button[0].click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    flat = _flatten(at)
+    label = "(fixed sentences chosen by the language model, names from tools)"
+    assert any(s.startswith(f"**Explanation** {label}") for s in flat)
+    assert not any("written by the language model" in s for s in flat)

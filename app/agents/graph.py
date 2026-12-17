@@ -6,12 +6,20 @@ Design (rule 5 by construction):
 - Python makes every decision: the 40% and drawdown rules, the round counter, the "fewer than
   2 eligible ETFs" stop, the crisis-after-date skip (done by the stress_test tool), and which
   ticker to drop. Human choices come only from interrupt/resume values (button presses).
-- The LLM writes words only: the routing label, the stress / explainer / risk / proposal
-  wording and answers to follow-up questions, with no numbers: each text is checked by
-  `number_guard`, which allows only whole dates / years present in that turn's facts; flagged
-  text is replaced.
-- Without an API key the graph runs the same deterministic steps and every text is the
-  "LLM unavailable" message.
+- The language model is used in two places only (app/agents.md): the Supervisor (routing into a
+  fixed label set, parsed by Python, never shown) and the Explainer, which writes no shown text:
+  from digit-free facts (names and orderings only) it returns a JSON choice of sentence ids from
+  the fixed catalogue (app/agents/catalogue.py) and slot names. Python validates each item (known
+  id, exact allowed ticker or member-named cluster, slot count, no repeats, at most MAX_ITEMS),
+  checks each stated fact against the tool results, and renders every shown word. If no valid
+  item remains, Python's default sentences (from dendrogram_data) are shown. The model's raw
+  output is never stored. The rendered text is also checked by app/agents/guard.py (defence in
+  depth; catalogue output always passes, tested).
+- The Stress, Risk and proposal texts and the stress answer are Python templates
+  (app/agents/templates.py) filled with tool values. Each text records its source:
+  "template" (fixed Python text) or "llm_choice" (Explainer sentences chosen by the model,
+  written by Python).
+- Without an API key the graph runs the same steps; the Explainer shows its default sentences.
 
 Entry points: `build_graph(llm=None)` (LangGraph StateGraph with interrupts) and
 `PortfolioSession` (start / ask / resume / view) for the Streamlit app.
@@ -34,6 +42,10 @@ from langgraph.types import Command, interrupt
 
 from app import tools as T
 from app.agents import prompts as P
+from app.agents import catalogue as CAT
+from app.agents.guard import explainer_guard
+from app.agents.templates import (METHOD_WORDS, cluster_names, proposal_text, risk_text,
+                                  stress_answer_text, stress_text, text_record)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -84,146 +96,10 @@ def make_llm():
     return ChatAnthropic(model=MODEL_ID, temperature=TEMPERATURE, api_key=key)
 
 
-# ====================================================================== number guard
-# Strict rule 5 guard (gate C rounds 1-2): LLM prose may contain NO numbers in any form. The only
-# numerals allowed are whole ISO dates (YYYY-MM-DD) and whole 4-digit years that occur in that
-# turn's facts as string values (or as the year of such a date), and only when they are not next
-# to a number word or unit. Nothing is drawn from dict keys, labels, sources or names
-# (cluster_N, config ids, crisis keys such as gfc_2008). Checks, in order:
-#   1. any non-ASCII numeric character in the raw text (superscripts, fractions, circled,
-#      Roman-numeral characters, full-width, other scripts): unicodedata.numeric is not None;
-#   2. NFKC-normalise; strip allowed whole dates / years; then any numeric character left;
-#   3. number words (cardinals, fractions, multiples, hyphenated compounds), whole words;
-#   4. units and signs (% permille pct bp bps basis points percentage points pts points);
-#   5. ASCII Roman numerals as whole uppercase tokens, except ROMAN_ALLOWLIST (tickers).
-_DATE_RE = re.compile(r"(?<![\w-])\d{4}-\d{2}-\d{2}(?![\w-])")
-_YEAR_RE = re.compile(r"(?<![\w.,/-])(?:19|20)\d{2}(?![\w.,/%-])")
-_TOKEN_RE = re.compile(r"\S+")
-_CARDINALS = ("zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
-              "fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
-              "twenty|thirty|forty|fourty|fifty|sixty|seventy|eighty|ninety")
-_NUMBER_WORD_RE = re.compile(
-    r"\b(?:"
-    rf"(?:{_CARDINALS})"                                                   # cardinals
-    r"|(?:twent|thirt|fort|fift|sixt|sevent|eight|ninet)ies"               # the twenties ...
-    r"|(?:twent|thirt|fort|fift|sixt|sevent|eight|ninet)ieths?"            # twentieth(s) ...
-    r"|(?:eleven|twelf|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)ths?"
-    r"|(?:hundred|thousand|million|billion|trillion)(?:th)?s?"             # scales and -ths
-    r"|half|halves|halved|halving|thirds?|quarters?|quartered"
-    r"|(?:fif|six|seven|eigh|nin|ten)ths?"                                 # fifth(s) .. tenth(s)
-    r"|dozens?|double[sd]?|doubling|triple[sd]?|tripling|quadruple[sd]?|twice|thrice"
-    r"|single-digit|double-digit|triple-digit"
-    r")\b", re.IGNORECASE)
-_UNIT_RE = re.compile(
-    r"[%\u2030\u2031]"                                                     # % per mille ‱
-    r"|\bper\s*(?:cent|mille|mil)\b|\bpercent(?:age)?s?\b|\bpermille\b"
-    r"|\bpct\b|\bbps?\b|\bbasis\s+points?\b|\bpercentage\s+points?\b|\bpts?\b|\bpoints\b",
-    re.IGNORECASE)
-_ROMAN_TOKEN_RE = re.compile(r"(?<![A-Za-z])[IVXLCDM]{2,}(?![A-Za-z])")
-_ROMAN_VALID_RE = re.compile(r"^M{0,4}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$")
-# Uppercase tokens that are valid Roman numerals but are names here. Of the 20 project tickers
-# only XLI (41) and XLV (45) are valid Roman numerals; no other all-caps word in prompts.py is.
-ROMAN_ALLOWLIST = frozenset({"XLI", "XLV"})
-_SKIP_KEYS = {"label", "source", "config_id", "tool", "method", "cluster", "left", "right", "note"}
-
-
-def allowed_numbers(*sources: Any) -> set[str]:
-    """Whole ISO dates and 4-digit years found in the string VALUES of the sources (not in keys,
-    and not under label / source / name-like keys), plus the year of each such date."""
-    allowed: set[str] = set()
-
-    def take(text: str) -> None:
-        text = unicodedata.normalize("NFKC", text)
-        for d in _DATE_RE.findall(text):
-            allowed.add(d)
-            allowed.add(d[:4])
-        allowed.update(_YEAR_RE.findall(text))
-
-    def walk(o) -> None:
-        if isinstance(o, str):
-            take(o)
-        elif isinstance(o, dict):
-            for k, v in o.items():
-                if k not in _SKIP_KEYS:
-                    walk(v)
-        elif isinstance(o, (list, tuple, set)):
-            for v in o:
-                walk(v)
-    for src in sources:
-        walk(src)
-    return allowed
-
-
-def _is_numeric_char(ch: str) -> bool:
-    return unicodedata.numeric(ch, None) is not None
-
-
-def _quantity_word(word: str) -> bool:
-    return bool(word) and bool(_NUMBER_WORD_RE.fullmatch(word) or _UNIT_RE.fullmatch(word)
-                               or any(_is_numeric_char(c) for c in word))
-
-
-def _neighbour_words(text: str, start: int, end: int) -> tuple[str, str]:
-    before = re.findall(r"[^\s]+", text[:start])
-    after = re.findall(r"[^\s]+", text[end:])
-    strip = ".,;:!?()[]{}\"'"
-    return ((before[len(before) - 1].strip(strip) if before else ""),
-            (after[0].strip(strip) if after else ""))
-
-
-def _token_at(text: str, i: int) -> str:
-    for m in _TOKEN_RE.finditer(text):
-        if m.start() <= i < m.end():
-            return m.group(0).strip(".,;:!?()[]{}\"'") or m.group(0)
-    return text[i]
-
-
-def number_guard(text: str, *sources: Any) -> dict:
-    """Flag any number in `text`, in any script or spelling. Only whole ISO dates and whole
-    4-digit years that appear in the sources (that turn's facts), and are not next to a number
-    word or unit, are allowed. Returns {"ok": bool, "flagged": [offending tokens]}."""
-    if not text:
-        return {"ok": True, "flagged": []}
-    flagged: list[str] = []
-
-    def flag(tok: str) -> None:
-        if tok and tok not in flagged:
-            flagged.append(tok)
-
-    # 1. non-ASCII numerals in the raw text (before NFKC can turn them into allowed digits)
-    for i, ch in enumerate(text):
-        if not ("0" <= ch <= "9") and _is_numeric_char(ch):
-            flag(_token_at(text, i))
-    # 2. normalise, strip allowed whole dates / years that are not used as quantities
-    norm = unicodedata.normalize("NFKC", text)
-    allowed = allowed_numbers(*sources)
-
-    def strip_allowed(m: re.Match) -> str:
-        if m.group(0) not in allowed:
-            return m.group(0)
-        prev, nxt = _neighbour_words(m.string, m.start(), m.end())
-        if _quantity_word(prev) or _quantity_word(nxt):
-            return m.group(0)  # e.g. "2020 thousandths": a fact year used as an amount
-        return " "
-    scan = _DATE_RE.sub(strip_allowed, norm)
-    scan = _YEAR_RE.sub(strip_allowed, scan)
-    for i, ch in enumerate(scan):
-        if _is_numeric_char(ch):
-            flag(_token_at(scan, i))
-    # 3-5. number words, units, ASCII Roman numerals
-    for m in _NUMBER_WORD_RE.finditer(scan):
-        flag(_token_at(scan, m.start()))
-    for m in _UNIT_RE.finditer(scan):
-        if not any(m.group(0) in f for f in flagged):
-            flag(m.group(0))
-    for m in _ROMAN_TOKEN_RE.finditer(scan):
-        tok = m.group(0)
-        if tok not in ROMAN_ALLOWLIST and _ROMAN_VALID_RE.match(tok):
-            flag(tok)
-    return {"ok": not flagged, "flagged": flagged}
-
-
-# ====================================================================== LLM writing
+# ====================================================================== Explainer: model chooses, Python writes
+# Rule 5 by construction (gate C round 5 design): the model writes no shown text. It returns a
+# choice of fixed sentence ids and allowed names; Python validates it, checks the facts and renders
+# every word (app/agents/catalogue.py). Every text in the state carries its source.
 def _content(msg) -> str:
     c = getattr(msg, "content", msg)
     if isinstance(c, list):
@@ -232,61 +108,163 @@ def _content(msg) -> str:
 
 
 def _messages(system: str, facts: dict, question: str | None = None) -> list:
-    body = "FACTS (from Python tools; the only numbers you may use):\n" + json.dumps(facts, indent=1)
+    # ensure_ascii=False: an escaped en dash (\u2013) would put digits into the prompt
+    body = "FACTS (from Python tools):\n" + json.dumps(facts, indent=1, ensure_ascii=False)
     if question:
         body += "\n\nQUESTION:\n" + question
     return [SystemMessage(content=system), HumanMessage(content=body)]
 
 
-def _unavailable(reason: str = "") -> dict:
-    return {"text": P.LLM_UNAVAILABLE, "llm": False, "raw": None,
-            "guard": {"ok": True, "flagged": []}, "note": reason}
+def has_digit(obj: Any) -> bool:
+    """True if any digit (any script) or a numbered cluster id appears anywhere in obj (keys too)."""
+    s = json.dumps(obj, ensure_ascii=False)
+    return bool(re.search(r"cluster_", s)) or any(
+        c.isdigit() or c.isnumeric() or unicodedata.numeric(c, None) is not None for c in s)
 
 
-def _finish(raw: str, facts: dict) -> dict:
-    guard = number_guard(raw, facts)
-    text = raw if guard["ok"] else P.GUARD_REPLACEMENT
-    return {"text": text, "llm": True, "raw": raw, "guard": guard, "note": ""}
+def rendered_check(text: str, ctxs: dict[str, dict]) -> dict:
+    """Defence in depth over Python-rendered Explainer text: the strict guard with the allowed
+    tickers and clusters of `ctxs` ({method: context}). Catalogue output always passes (tested)."""
+    allowed, clusters = set(), []
+    for c in ctxs.values():
+        allowed.update(c["tickers"])
+        clusters += [list(m) for m in c["members"].values()]
+    return explainer_guard(text, allowed, clusters)
 
 
-def write_texts(llm, jobs: list[tuple[str, dict, str | None]]) -> list[dict]:
-    """Run LLM writing jobs (system prompt, facts, question) and guard each output against its
-    own facts. Never raises: a missing or failing LLM gives the LLM-unavailable text."""
+SAFE_LAST_RESORT = CAT.CATALOGUE["table_figures"]["text"]
+
+
+def default_text(ctxs: dict[str, dict], follow_up: bool) -> str:
+    """Python's default Explainer sentences from dendrogram_data (one portfolio, or every built
+    portfolio for a follow-up answer)."""
+    items = []
+    for ctx in ctxs.values():
+        items += [it for it in CAT.default_items(ctx) if it[1] != "table_figures"]
+    items.append((None, "table_figures", ()))
+    text = CAT.render(items, follow_up)
+    return text if rendered_check(text, ctxs)["ok"] else SAFE_LAST_RESORT
+
+
+def _record(text: str, source: str, llm_used: bool, ok: bool, reasons: list, note: str) -> dict:
+    return {"text": text, "source": source, "llm": llm_used,
+            "guard": {"ok": ok, "reasons": sorted(set(reasons))}, "note": note}
+
+
+def choice_record(raw: str, ctxs: dict[str, dict], method: str | None) -> dict:
+    """Turn the model's output into a text record. Only Python text is returned; `raw` is not
+    kept. guard.ok is True when the model's (valid) choice was rendered; reasons lists the fixed
+    codes of ignored items."""
+    follow_up = method is None
+    items = CAT.parse_choice(raw)
+    if items is None:
+        reasons = [CAT.R_NOT_JSON]
+        accepted = []
+    else:
+        accepted, reasons = CAT.validate_items(items, ctxs, method)
+        if not items:
+            reasons.append(CAT.R_EMPTY)
+    if accepted:
+        text = CAT.render(accepted, follow_up)
+        g = rendered_check(text, ctxs)
+        if g["ok"]:
+            return _record(text, "llm_choice", True, True, reasons,
+                           P.NOTE_CHOICE_PARTLY_IGNORED if reasons else "")
+        reasons = reasons + ["rendered_check_failed"]  # cannot happen with the catalogue (tested)
+    return _record(default_text(ctxs, follow_up), "template", True, False, reasons, P.NOTE_CHOICE_REJECTED)
+
+
+def write_explanations(llm, jobs: list[tuple[str, dict, str | None, dict, str | None]]) -> list[dict]:
+    """Run Explainer jobs (system prompt, digit-free facts, question, {method: context}, method or
+    None for a follow-up). Never raises: a missing or failing LLM, facts that are not digit-free, or
+    any error while checking the model's choice give the default sentences."""
     if not jobs:
         return []
-    if llm is None:
-        return [_unavailable("no API key") for _ in jobs]
-    inputs = [_messages(s, f, q) for s, f, q in jobs]
+
+    def safe_default(job) -> str:
+        try:
+            return default_text(job[3], job[4] is None)
+        except Exception:  # noqa: BLE001
+            return SAFE_LAST_RESORT
+
+    def fallback(job, note):
+        return text_record(safe_default(job), note)
+
+    def choice_failed(job):
+        # fixed reason code and note only: no exception text, type name or model text
+        return _record(safe_default(job), "template", True, False, [CAT.R_CHOICE_ERROR],
+                       P.NOTE_CHOICE_REJECTED)
+
     try:
-        if hasattr(llm, "batch"):
-            outs = llm.batch(inputs, return_exceptions=True)
-        else:
-            outs = [llm.invoke(m) for m in inputs]
-    except Exception as e:  # noqa: BLE001
-        return [_unavailable(type(e).__name__) for _ in jobs]
-    result = []
-    for out, (_, facts, _) in zip(outs, jobs):
-        if isinstance(out, Exception):
-            result.append(_unavailable(type(out).__name__))
-        else:
-            result.append(_finish(_content(out), facts))
-    return result
+        if llm is None:
+            return [fallback(j, P.NOTE_NO_LLM) for j in jobs]
+        out: list[dict | None] = [None] * len(jobs)
+        run = []
+        for i, job in enumerate(jobs):
+            if has_digit(job[1]):  # defensive: never send a number to the Explainer
+                out[i] = fallback(job, P.NOTE_FACTS_NOT_DIGIT_FREE)
+            else:
+                run.append(i)
+        inputs = [_messages(jobs[i][0], jobs[i][1], jobs[i][2]) for i in run]
+        try:
+            if hasattr(llm, "batch"):
+                outs = llm.batch(inputs, return_exceptions=True) if inputs else []
+            else:
+                outs = [llm.invoke(m) for m in inputs]
+        except Exception as e:  # noqa: BLE001
+            outs = [e] * len(inputs)
+        for i, res in zip(run, outs):
+            if isinstance(res, Exception):
+                out[i] = fallback(jobs[i], f"language model unavailable ({type(res).__name__})")
+            else:
+                try:
+                    out[i] = choice_record(_content(res), jobs[i][3], jobs[i][4])
+                except Exception:  # noqa: BLE001  (includes RecursionError)
+                    out[i] = choice_failed(jobs[i])
+        return [r if r is not None else choice_failed(j) for r, j in zip(out, jobs)]
+    except Exception:  # noqa: BLE001
+        return [choice_failed(j) for j in jobs]
 
 
-# ====================================================================== facts (copies of tool values)
+# ====================================================================== facts
 def _v(block):
     return block.get("value") if isinstance(block, dict) else block
 
 
-def weights_facts(w: dict) -> dict:
+def explainer_facts(version: dict, method: str | None = None) -> dict:
+    """Digit-free facts for the Explainer: names and orderings only. No dates, weights,
+    correlations, distances, sizes or numbered cluster ids (those stay in the tool results)."""
+    w = version["tools"]["weights"]
+    method = method or w.get("tool")
+    out: dict = {"method": METHOD_WORDS.get(method, "this method")}
     if w.get("status") != "ok":
-        return {"status": "error", "message": w.get("message")}
-    return {"method": w["tool"], "label": w["label"], "date": w["date"], "date_note": w["date_note"],
-            "tickers_used": w["tickers_used"], "tickers_excluded": w["tickers_excluded"],
-            "weights": _v(w["weights"])}
+        return out
+    weights = _v(w["weights"])
+    out["chosen_tickers"] = list(w["tickers_used"])
+    d = version["tools"].get("dendrogram") or {}
+    names = cluster_names(d)
+    if names["clusters"]:
+        out["leaf_order"] = names["leaf_order"]
+        out["clusters_from_tightest_to_loosest"] = names["clusters"]
+    vals = list(weights.values())
+    if vals and max(vals) - min(vals) <= 1e-12:
+        out["all_weights_equal"] = True
+    else:
+        out["all_weights_equal"] = False
+        ordered = sorted(weights, key=lambda t: (-weights[t], out["chosen_tickers"].index(t)))
+        out["largest_weight_ticker"] = ordered[0]
+        out["tickers_by_weight_largest_first"] = ordered
+        out["tickers_without_weight"] = [t for t in ordered if weights[t] <= 1e-12]
+    return out
+
+
+def explainer_context(version: dict, method: str) -> dict:
+    """Python-only context for the Explainer's fact checks (see app/agents/catalogue.py)."""
+    return CAT.explainer_context(version, method)
 
 
 def stress_facts(version: dict) -> dict:
+    """Stress values copied from the tool results (used by tests and the stress template)."""
     s = version["tools"]["stress"]
     dds = version["tools"].get("max_drawdown", {})
     crises = {}
@@ -303,35 +281,6 @@ def stress_facts(version: dict) -> dict:
         crises[name] = f
     return {"label": s["label"], "chosen_date": s["date"], "held_tickers": s["held_tickers"],
             "crises": crises, "note": P.STRESS_OOS_NOTE}
-
-
-def explainer_facts(version: dict) -> dict:
-    d, c = version["tools"]["dendrogram"], version["tools"]["concentration"]
-    out = {"weights": weights_facts(version["tools"]["weights"])}
-    if d.get("status") == "ok":
-        corr = _v(d["correlation"])
-        merges = _v(d["merges"])
-        out["leaf_order"] = _v(d["leaf_order"])
-        out["merges"] = merges
-        out["correlation_of_directly_merged_pairs"] = [
-            {"pair": [m["left"], m["right"]], "correlation": corr[m["left"]][m["right"]]}
-            for m in merges if m["left"] in corr and m["right"] in corr]
-    if c.get("status") == "ok":
-        out["concentration"] = {"max_weight": _v(c["max_weight"]),
-                                "max_weight_ticker": c["max_weight_ticker"],
-                                "effective_n": _v(c["effective_n"])}
-    return out
-
-
-def risk_facts(version: dict, p: dict) -> dict:
-    v = version["verdict"]
-    w = version["tools"]["weights"]
-    return {"method": p["method"], "requested_date": w.get("requested_date"), "date": w.get("date"),
-            "passed": v["passed"], "final": p["status"] == "rejected",
-            "final_reason": (p.get("rejection") or {}).get("reason"),
-            "veto_number": p["vetoes"] if not v["passed"] else None, "max_reworks": MAX_REWORKS,
-            "reasons": [r["text"] for r in v["reasons"]], "notes": v["notes"],
-            "max_weight_limit": _v(v["max_weight_limit"]), "drawdown_limit": _v(v["drawdown_limit"])}
 
 
 # ====================================================================== deterministic risk rules
@@ -375,7 +324,7 @@ class GraphState(TypedDict, total=False):
     drawdown_limit: float
     llm_available: bool
     intent: str
-    reply: dict            # supervisor / answer text {"text", "llm", "guard", ...}
+    reply: dict            # supervisor / answer text {"text", "source", "llm", "guard", "note"}
     portfolios: dict       # method -> portfolio record (see _new_portfolio)
     built_for: dict        # {"tickers", "date"} of the current portfolios
     queue: list            # methods being (re)built in this pass
@@ -465,9 +414,9 @@ def build_graph(llm=None, checkpointer=None):
             intent = "build"  # nothing to explain yet: build first
         events = [{"type": "route", "intent": intent, "request": request}]
         if intent == "off_topic":
-            upd["reply"] = {"text": P.OFF_TOPIC_REPLY, "llm": False, "guard": {"ok": True, "flagged": []}}
+            upd["reply"] = text_record(P.OFF_TOPIC_REPLY)
         elif intent == "backtest":
-            upd["reply"] = {"text": P.BACKTEST_REPLY, "llm": False, "guard": {"ok": True, "flagged": []}}
+            upd["reply"] = text_record(P.BACKTEST_REPLY)
         elif intent == "build":
             problems = []
             if not state.get("tickers"):
@@ -478,8 +427,7 @@ def build_graph(llm=None, checkpointer=None):
                 problems.append("set a crisis drawdown limit between 0 and 1 (e.g. 0.3 for -30%)")
             if problems:
                 intent = "invalid_input"
-                upd["reply"] = {"text": "Cannot build: " + "; ".join(problems) + ".", "llm": False,
-                                "guard": {"ok": True, "flagged": []}}
+                upd["reply"] = text_record("Cannot build: " + "; ".join(problems) + ".")
             else:
                 upd["portfolios"] = {m: _new_portfolio(m, state["tickers"]) for m in METHODS}
                 upd["built_for"] = {"tickers": state["tickers"], "date": state["date"]}
@@ -515,11 +463,10 @@ def build_graph(llm=None, checkpointer=None):
             queue.append(m)
         return {"portfolios": portfolios, "events": events, "queue": queue}
 
-    # -------------------------------------------------------------- Stress agent
+    # -------------------------------------------------------------- Stress agent (template, no LLM)
     def stress(state: GraphState) -> dict:
         portfolios = copy.deepcopy(state["portfolios"])
         events = list(state["events"])
-        jobs, order = [], []
         for m in state["queue"]:
             v = _current(portfolios[m])
             s = _call(v, "stress_test", v["tools"]["weights"], state["date"])
@@ -529,15 +476,11 @@ def build_graph(llm=None, checkpointer=None):
                 for name, c in s["crises"].items() if c["status"] == "ok"}
             v["notes"].append(P.STRESS_OOS_NOTE)
             v["notes"].extend(c["reason"] for c in s["crises"].values() if c["status"] == "skipped")
-            jobs.append((P.STRESS, stress_facts(v), None))
-            order.append(m)
-        for m, text in zip(order, write_texts(llm, jobs)):
-            v = _current(portfolios[m])
-            v["texts"]["stress"] = text
+            v["texts"]["stress"] = text_record(stress_text(v, m))
             events.append({"type": "stress", "method": m, "version": v["version"]})
         return {"portfolios": portfolios, "events": events}
 
-    # -------------------------------------------------------------- Explainer agent
+    # -------------------------------------------------------------- Explainer agent (model chooses, Python writes)
     def explainer(state: GraphState) -> dict:
         portfolios = copy.deepcopy(state["portfolios"])
         events = list(state["events"])
@@ -546,20 +489,20 @@ def build_graph(llm=None, checkpointer=None):
             v = _current(portfolios[m])
             v["tools"]["dendrogram"] = _call(v, "dendrogram_data", v["tickers_requested"], state["date"])
             v["tools"]["concentration"] = _call(v, "concentration", v["tools"]["weights"])
-            jobs.append((P.EXPLAINER, explainer_facts(v), None))
+            jobs.append((P.EXPLAINER, explainer_facts(v, m), None,
+                         {m: explainer_context(v, m)}, m))
             order.append(m)
-        for m, text in zip(order, write_texts(llm, jobs)):
+        for m, text in zip(order, write_explanations(llm, jobs)):
             v = _current(portfolios[m])
             v["texts"]["explainer"] = text
             events.append({"type": "explanation", "method": m, "version": v["version"]})
         return {"portfolios": portfolios, "events": events}
 
-    # -------------------------------------------------------------- Risk agent (critic)
+    # -------------------------------------------------------------- Risk agent (critic, template)
     def risk(state: GraphState) -> dict:
         portfolios = copy.deepcopy(state["portfolios"])
         events = list(state["events"])
         limit = abs(float(state["drawdown_limit"]))
-        jobs, order = [], []
         for m in state["queue"]:
             p = portfolios[m]
             v = _current(p)
@@ -587,46 +530,31 @@ def build_graph(llm=None, checkpointer=None):
                     p["proposal"] = {"drop": drop, "reduced_tickers": reduced,
                                      "eligible_after_drop": eligible_left,
                                      "for_version": v["version"], "text": None}
-            jobs.append((P.RISK, risk_facts(v, p), None))
-            order.append(m)
-        for m, text in zip(order, write_texts(llm, jobs)):
-            p = portfolios[m]
-            v = _current(p)
-            v["texts"]["risk"] = text
-            if v["verdict"]["passed"]:
+            v["texts"]["risk"] = text_record(risk_text(v, p, MAX_WEIGHT, MAX_REWORKS))
+            if verdict["passed"]:
                 events.append({"type": "risk_pass", "method": m, "version": v["version"]})
             else:
                 # step 2 of the flow: the rejected portfolio and the reason come first
                 events.append({"type": "veto", "method": m, "version": v["version"],
                                "veto_number": p["vetoes"],
-                               "reasons": [r["text"] for r in v["verdict"]["reasons"]]})
+                               "reasons": [r["text"] for r in verdict["reasons"]]})
                 if p["status"] == "rejected":
                     events.append({"type": "final_rejection", "method": m, "version": v["version"],
                                    "reason": p["rejection"]["reason"]})
         return {"portfolios": portfolios, "events": events, "queue": []}
 
-    # -------------------------------------------------------------- Allocation agent (proposal)
+    # -------------------------------------------------------------- Allocation agent (proposal, template)
     def proposal(state: GraphState) -> dict:
         portfolios = copy.deepcopy(state["portfolios"])
         events = list(state["events"])
-        jobs, order = [], []
         for m in METHODS:
             p = portfolios.get(m)
             if p and p["status"] == "vetoed" and p["proposal"]["text"] is None:
                 v = _current(p)
-                facts = {"method": m, "requested_date": v["tools"]["weights"].get("requested_date"),
-                         "date": v["tools"]["weights"].get("date"), "drop": p["proposal"]["drop"],
-                         "reduced_tickers": p["proposal"]["reduced_tickers"],
-                         "veto_reasons": [r["text"] for r in v["verdict"]["reasons"]],
-                         "rework_number": p["vetoes"], "max_reworks": MAX_REWORKS}
-                jobs.append((P.ALLOCATION_PROPOSAL, facts, None))
-                order.append(m)
-        for m, text in zip(order, write_texts(llm, jobs)):
-            p = portfolios[m]
-            p["proposal"]["text"] = text
-            events.append({"type": "proposal", "method": m, "version": p["proposal"]["for_version"],
-                           "drop": p["proposal"]["drop"],
-                           "reduced_tickers": p["proposal"]["reduced_tickers"]})
+                p["proposal"]["text"] = text_record(proposal_text(p, v, MAX_WEIGHT, MAX_REWORKS))
+                events.append({"type": "proposal", "method": m, "version": p["proposal"]["for_version"],
+                               "drop": p["proposal"]["drop"],
+                               "reduced_tickers": p["proposal"]["reduced_tickers"]})
         return {"portfolios": portfolios, "events": events}
 
     # -------------------------------------------------------------- Human approval (interrupt)
@@ -674,20 +602,27 @@ def build_graph(llm=None, checkpointer=None):
         return "human"
 
     # -------------------------------------------------------------- follow-up questions
-    def _answer(state: GraphState, system: str, facts_fn) -> dict:
-        facts = {}
-        for m, p in (state.get("portfolios") or {}).items():
-            if p["versions"] and p["status"] != "error" and "stress" in _current(p)["tools"]:
-                facts[m] = facts_fn(_current(p))
-        text = write_texts(llm, [(system, facts, state.get("request"))])[0]
+    def _ready(state: GraphState) -> dict:
+        return {m: p for m, p in (state.get("portfolios") or {}).items()
+                if p["versions"] and p["status"] != "error" and "stress" in _current(p)["tools"]}
+
+    def explain_answer(state: GraphState) -> dict:
+        ready = _ready(state)
+        if not ready:
+            text = text_record("No portfolio is built yet; press Build first.")
+        else:
+            facts = {m: explainer_facts(_current(p), m) for m, p in ready.items()}
+            ctxs = {m: explainer_context(_current(p), m) for m, p in ready.items()}
+            text = write_explanations(llm, [(P.EXPLAINER_ANSWER, facts, state.get("request"),
+                                             ctxs, None)])[0]
         events = list(state["events"]) + [{"type": "answer", "intent": state["intent"]}]
         return {"reply": text, "events": events, "done": True}
 
-    def explain_answer(state: GraphState) -> dict:
-        return _answer(state, P.EXPLAINER_ANSWER, explainer_facts)
-
     def stress_answer(state: GraphState) -> dict:
-        return _answer(state, P.STRESS_ANSWER, stress_facts)
+        # a stress question about existing weights: Python template, no language model
+        text = text_record(stress_answer_text(_ready(state), _current))
+        events = list(state["events"]) + [{"type": "answer", "intent": state["intent"]}]
+        return {"reply": text, "events": events, "done": True}
 
     g = StateGraph(GraphState)
     for name, fn in [("supervisor", supervisor), ("allocation", allocation), ("stress", stress),

@@ -59,15 +59,27 @@ def val(block):
     return block.get("value") if isinstance(block, dict) else block
 
 
-def prose(text_obj: dict | None, label: str) -> None:
-    """Show LLM-written text as prose only. Guard-withheld text is the withheld message."""
-    if not text_obj:
+def prose(text_obj: dict | None, label: str, names_only: bool = False) -> None:
+    """Show a text by its source. Python writes every word on screen.
+
+    template: a fixed sentence (names only when names_only, else values from tools).
+    llm_choice: fixed sentences the model chose, rendered by Python with names from tools.
+    Any other source (a missing one, or the old "llm") is not displayed: only these two sources
+    are known to be written by Python, so a text of unknown origin is never shown.
+    """
+    if not text_obj or not text_obj.get("text"):
         return
-    if not text_obj.get("guard", {}).get("ok", True):
-        st.warning(f"{label}: {esc(text_obj['text'])}", icon="🚩")
-    elif text_obj.get("llm"):
-        st.markdown(f"**{label}** (written by the language model, words only): {esc(text_obj['text'])}")
-    # no LLM: the banner already says so; do not repeat the placeholder under every portfolio
+    source = text_obj.get("source")
+    if source == "llm_choice":
+        st.markdown(f"**{label}** (fixed sentences chosen by the language model, names from tools): "
+                    f"{esc(text_obj['text'])}")
+    elif source == "template":
+        kind = "names from tools" if names_only else "values from tools"
+        st.markdown(f"**{label}** (fixed sentence, {kind}): {esc(text_obj['text'])}")
+        if not text_obj.get("guard", {}).get("ok", True):
+            st.caption("The model's choice was not valid, so the default fixed sentences are shown.")
+    else:
+        st.caption(f"{label}: a text with an unknown source is not shown.")
 
 
 # ====================================================================== charts (drawn from tool results)
@@ -174,7 +186,7 @@ def render_version(m: str, p: dict, v: dict) -> None:
             render_verdict(v)
             texts = v.get("texts", {})
             prose(texts.get("stress"), "Stress")
-            prose(texts.get("explainer"), "Explanation")
+            prose(texts.get("explainer"), "Explanation", names_only=True)
             prose(texts.get("risk"), "Risk")
 
 
@@ -215,7 +227,8 @@ def do_ask() -> None:
         st.session_state["flash"] = str(e)
         return
     if view.get("intent") in ("explain", "stress", "off_topic", "backtest", "invalid_input"):
-        st.session_state["answers"].append({"question": question, "reply": view.get("reply")})
+        st.session_state["answers"].append({"question": question, "reply": view.get("reply"),
+                                              "intent": view.get("intent")})
     else:  # the supervisor turned it into a new build
         st.session_state["view"] = view
         st.session_state["answers"] = []
@@ -292,7 +305,8 @@ def tab_builder() -> None:
     llm_ok = view.get("llm_available") if view else llm_has_key()
     if not llm_ok:
         st.warning("The language model is unavailable (no ANTHROPIC_API_KEY found). Weights, stress "
-                   "replays, charts and risk checks still work; the written explanations are switched off.",
+                   "replays, charts and risk checks still work. Without an API key the Explainer shows its "
+                   "default fixed sentences; all numbers come from the tools either way.",
                    icon="⚠️")
 
     with st.form("inputs"):
@@ -334,10 +348,7 @@ def tab_builder() -> None:
         st.markdown(f"**You asked:** {esc(a['question'])}")
         r = a["reply"]
         if r:
-            if r.get("llm") or not r.get("guard", {}).get("ok", True):
-                prose(r, "Answer")
-            else:  # fixed text from the app (off-topic, backtest pointer) or the LLM-unavailable message
-                st.info(esc(r["text"]))
+            prose(r, "Answer", names_only=a.get("intent") == "explain")
 
     if view.get("portfolios") and not view.get("pending"):
         st.text_input("Follow-up question about these portfolios", key="followup")

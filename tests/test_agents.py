@@ -23,34 +23,45 @@ INVENTED = "47.31"
 
 
 class FakeLLM:
-    """Stands in for ChatAnthropic. Routes with a fixed label; writes text that quotes the
-    facts (or, with invent=True, adds a number no tool returned)."""
+    """Stands in for ChatAnthropic. Routes with a fixed label. As the Explainer it returns a valid
+    JSON choice built from the facts (pair_close for the tightest cluster, then table_figures);
+    with invent=True the slot carries a number no tool returned; with say=..., it returns exactly
+    that text (a string, or a callable (role, n) -> string, n counting Explainer calls). Records
+    every role called and every prompt body."""
 
-    def __init__(self, route="build", invent=False, fail=False, extra_text="", say=None):
-        self.route, self.invent, self.fail, self.extra_text = route, invent, fail, extra_text
-        self.say = say  # if set, every writing role returns exactly this text
+    def __init__(self, route="build", invent=False, fail=False, say=None):
+        self.route, self.invent, self.fail = route, invent, fail
+        self.say = say
         self.calls: list[str] = []
+        self.bodies: list[tuple[str, str]] = []
+        self.n_explainer = 0
 
     def invoke(self, messages):
         system, human = messages[0].content, messages[1].content
-        role = next((k for k in ("SUPERVISOR", "STRESS", "EXPLAINER", "RISK", "ALLOCATION_PROPOSAL",
-                                 "STRESS_ANSWER", "EXPLAINER_ANSWER") if getattr(P, k) == system), "?")
+        role = next((k for k in ("SUPERVISOR", "EXPLAINER", "EXPLAINER_ANSWER")
+                     if getattr(P, k, None) == system), "?")
         self.calls.append(role)
+        self.bodies.append((role, human))
         if self.fail:
             raise RuntimeError("simulated outage")
         if role == "SUPERVISOR":
             return AIMessage(content=self.route)
+        n = self.n_explainer
+        self.n_explainer += 1
         if self.say is not None:
-            return AIMessage(content=self.say)
+            return AIMessage(content=self.say(role, n) if callable(self.say) else self.say)
         facts = json.loads(human.split("\n", 1)[1].split("\n\nQUESTION:")[0])
-        text = f"Fake {role} text."
-        if role == "RISK" and facts.get("reasons"):
-            text += " Vetoed: the largest weight is above the limit; see the table."
-        if role == "ALLOCATION_PROPOSAL":
-            text += f" Drop {facts['drop']} and rebuild on the reduced list, if you agree."
-        if self.invent:
-            text += f" Its weight is {INVENTED}%."
-        return AIMessage(content=text + self.extra_text)
+        port = None
+        if "chosen_tickers" not in facts:  # follow-up answer: {method: facts}
+            port = next(iter(facts))
+            facts = facts[port]
+        cl = facts.get("clusters_from_tightest_to_loosest") or [{"joins": facts["chosen_tickers"][:2]}]
+        a, b = cl[0]["joins"]
+        first = {"id": "pair_close", "slots": [a, f"{b} {INVENTED}%" if self.invent else b]}
+        if port:
+            first["portfolio"] = port
+        items = [first] if self.invent else [first, {"id": "table_figures", "slots": []}]
+        return AIMessage(content=json.dumps({"sentences": items}, ensure_ascii=False))
 
     def batch(self, inputs, return_exceptions=False):
         out = []
@@ -142,7 +153,10 @@ def test_default_selection_vetoed_for_shy_and_order(default_session):
         assert v["events"][i_prop]["drop"] == "SHY"
         assert "SHY" not in v["events"][i_prop]["reduced_tickers"]
         assert p["proposal"]["drop"] == "SHY" and "Drop SHY" in p["proposal"]["text"]["text"]
-        assert ver["texts"]["risk"]["guard"]["ok"]  # echoing tool numbers passes the guard
+        assert p["proposal"]["text"]["source"] == "template" and p["proposal"]["text"]["llm"] is False
+        assert ver["texts"]["risk"]["source"] == "template" and "vetoed" in ver["texts"]["risk"]["text"]
+        assert ver["texts"]["explainer"]["source"] == "llm_choice"  # a valid choice, rendered by Python
+        assert "cluster together: the tree joins them directly" in ver["texts"]["explainer"]["text"]
     kinds = {d["method"]: d["kind"] for d in v["pending"]}
     assert kinds == {"hrp": "proposal", "nco": "proposal", "min_var": "proposal", "equal_weight": "approval"}
 
@@ -291,201 +305,6 @@ def test_drawdown_limit_veto_drops_largest_weight():
     assert verdict["drop_candidate"] == conc["max_weight_ticker"] == ew["proposal"]["drop"]
 
 
-# ---------------------------------------------------------------- number guard
-AUDITOR_STRINGS = ["lost 30% in 2008 and recovered 12% by April; SHY alone fell 31%",
-                   "SHY's weight is about 22%", "Drawdown 0.34%", "SHY weight 0.9%"]
-
-
-def test_number_guard_unit():
-    tool = T.concentration({"SHY": 0.8986, "IEF": 0.1014})
-    # strict: no number in prose, not even one a tool returned
-    for text in ["SHY has 89.86%.", "SHY 0.8986", "effective N 1.2", "SHY is 3x IEF",
-                 "S&P 500 style", "a weight of ninety percent", "five bp of costs", "1/N"]:
-        assert G.number_guard(text, tool)["ok"] is False, text
-    bad = G.number_guard(f"SHY has a weight of {INVENTED}%.", tool)
-    assert bad == {"ok": False, "flagged": [f"{INVENTED}%"]}
-    assert G.number_guard("SHY has by far the largest weight; see the table.", tool) == {"ok": True, "flagged": []}
-
-
-def _stress_facts_for(weights):
-    st = T.stress_test(weights, DATE)
-    dds = {n: T.max_drawdown(c["daily_returns"]) for n, c in st["crises"].items() if c["status"] == "ok"}
-    return G.stress_facts({"tools": {"stress": st, "max_drawdown": dds}})
-
-
-def test_number_guard_auditor_strings():
-    facts = _stress_facts_for({"SPY": 0.5, "SHY": 0.5})
-    assert facts["crises"]["gfc_2008"]["max_drawdown"] < 0  # a fact the prose must not quote
-    for text in AUDITOR_STRINGS:
-        g = G.number_guard(text, facts)
-        assert g["ok"] is False and g["flagged"], text
-
-
-def test_number_guard_fact_dates_and_years():
-    facts = _stress_facts_for({"SPY": 1.0})
-    assert G.number_guard("As of 2025-12-31 the replay is illustrative.", facts)["ok"]
-    assert G.number_guard("In the 2008 crisis SPY fell more than in 2020; see the table.", facts)["ok"]
-    assert G.number_guard("The window ran from 2008-09-01 to 2009-03-31.", facts)["ok"]
-    for text in ["As of 2024-06-30 nothing changed.", "Unlike the 2015 sell-off.", "In 1987 too.",
-                 "Around 2008-10-10 it fell.", "In 2008, SPY lost 2008-ish"]:
-        assert G.number_guard(text, facts)["ok"] is False, text
-
-
-def test_number_guard_ignores_keys_and_labels():
-    facts = {"merges": [{"cluster": "cluster_20", "left": "SPY", "right": "cluster_38"}],
-             "crises": {"gfc_2008": {"status": "ok"}}, "label": "as of 2019",
-             "source": "file up to 2021-01-04", "config_id": "hrp_none_w252_2c28a4c1"}
-    assert G.allowed_numbers(facts) == set()
-    for text in ["cluster 20 groups SPY", "the 2008 crisis", "in 2019", "on 2021-01-04", "the 252-day window"]:
-        assert G.number_guard(text, facts)["ok"] is False, text
-
-
-def _all_texts(p):
-    ver = p["versions"][0]
-    texts = [ver["texts"][k] for k in ("stress", "explainer", "risk")]
-    if p["proposal"]:
-        texts.append(p["proposal"]["text"])
-    return texts
-
-
-@pytest.mark.parametrize("text", AUDITOR_STRINGS)
-def test_number_guard_auditor_strings_full_graph(text):
-    v = G.PortfolioSession(llm=FakeLLM(say=text)).start("Build portfolios", ALL, DATE, 0.35)
-    n = 0
-    for p in v["portfolios"].values():
-        for t in _all_texts(p):
-            assert t["guard"]["ok"] is False and t["text"].startswith("Text withheld"), (p["method"], t)
-            assert t["raw"] == text
-            n += 1
-    assert n >= 12
-
-
-def test_numberless_text_with_fact_date_passes_full_graph():
-    say = "As of 2025-12-31 these are current weights; see the table for every figure."
-    v = G.PortfolioSession(llm=FakeLLM(say=say)).start("Build portfolios", ALL, DATE, 0.5)
-    for p in v["portfolios"].values():
-        for t in _all_texts(p):
-            assert t["guard"] == {"ok": True, "flagged": []} and t["text"] == say
-        # a crisis year in the stress facts passes; a year that is not in the facts does not
-        sf = G.stress_facts(p["versions"][0])
-        assert G.number_guard("The 2008 and 2020 replays are illustrative.", sf)["ok"]
-        assert G.number_guard("Unlike 2022, the replay is illustrative.", sf)["ok"] is False
-
-
-# ---------------------------------------------------------------- number guard, gate C round 2
-AUDITOR_R2 = [
-    "SHY's weight is \u2070\u00b7\u00b3\u2074 and the portfolio lost thirty pct, roughly half; "
-    "XLE holds \u00bd and SHY \u2473 hundredths.",
-    "\u00be", "\u00b2\u2044\u2085", "\u2462", "\u216b", "thirty pct", "fell by thirty points",
-    "twenty-two hundredths", "weight is forty", "a fall of thirty", "roughly half",
-    "about a third", "dropped by one-third", "two thousand eight", "XXXIV hundredths", "MMVIII",
-    "SHY weight 2020 thousandths",
-]
-MORE_NUMERALS = ["\uff12\uff10\uff10\uff18 crisis", "\u2473\u2473", "\u4e09 ETFs", "\u0663 ETFs",
-                 "\u217b", "SHY holds 2020 bp", "the 2008 pct drop", "weights doubled", "XLIV",
-                 "twice as large", "a dozen ETFs", "an eighth of it", "the twenties", "1.5\u2030",
-                 "two clusters"]
-NUMBERLESS_OK = ["XLV and XLI cluster together", "in 2008", "as of 2025-12-31, see the table"]
-REALISTIC = ("The single-linkage tree puts the bond funds IEF, TLT, LQD and SHY close together, "
-             "while the sector funds XLK, XLV, XLI and XLY join SPY in a separate equity branch; "
-             "GLD and DBC sit on their own. HRP splits the current weights between these "
-             "branches by risk, so the calm short-term Treasury fund SHY receives by far the "
-             "largest weight and the volatile equity funds receive small weights. As of "
-             "2025-12-31 this reflects the past year of returns only; see the table for every "
-             "figure, and note that the stress replay in 2008 and 2020 is illustrative.")
-
-
-# the same explanation without the crisis years: only the date is in every path's facts
-REALISTIC_ANY_PATH = REALISTIC.split("; see the table")[0] + "; see the table for every figure."
-
-
-def _r2_facts():
-    return _stress_facts_for({"SPY": 0.5, "SHY": 0.5})
-
-
-@pytest.mark.parametrize("text", AUDITOR_R2 + MORE_NUMERALS)
-def test_guard_r2_flags_every_numeral_form(text):
-    g = G.number_guard(text, _r2_facts())
-    assert g["ok"] is False and g["flagged"], text
-
-
-@pytest.mark.parametrize("text", NUMBERLESS_OK + [REALISTIC])
-def test_guard_r2_numberless_text_passes(text):
-    assert G.number_guard(text, _r2_facts()) == {"ok": True, "flagged": []}
-
-
-def test_guard_r2_roman_allowlist_is_only_tickers():
-    roman_tickers = {t for t in TICKERS if G._ROMAN_VALID_RE.match(t)}
-    assert roman_tickers == {"XLI", "XLV"} == set(G.ROMAN_ALLOWLIST)
-    assert G.number_guard("XLI XLV XLY XLB DBC LQD GLD", {})["ok"]
-    for tok in ("XLIV", "MMVIII", "XXXIV", "CD", "IX"):
-        assert G.number_guard(f"{tok} matters", {})["ok"] is False, tok
-    assert G.number_guard("I think it is fine", {})["ok"]  # single letters are not flagged
-
-
-def test_guard_r2_fact_year_not_usable_as_amount():
-    f = _r2_facts()
-    assert G.number_guard("in 2008 and in 2020", f)["ok"]
-    for text in ("SHY weight 2020 thousandths", "2008 pct", "thirty 2020", "2020 \u00bd"):
-        assert G.number_guard(text, f)["ok"] is False, text
-
-
-def _every_text(v):
-    out = []
-    for p in v["portfolios"].values():
-        for ver in p["versions"]:
-            out += [ver["texts"][k] for k in ("stress", "explainer", "risk") if k in ver["texts"]]
-        if p["proposal"]:
-            out.append(p["proposal"]["text"])
-    return out
-
-
-@pytest.mark.parametrize("text", AUDITOR_R2)
-def test_guard_r2_full_graph_every_path(text):
-    llm = FakeLLM(say=text)
-    s = G.PortfolioSession(llm=llm)
-    v = s.start("Build portfolios", ALL, DATE, 0.35)
-    texts = _every_text(v)
-    assert len(texts) >= 12
-    for d in list(v["pending"]):  # finish so the follow-up paths can run
-        s.resume(d["method"], "decline" if d["kind"] == "proposal" else "approve")
-    for route in ("explain", "stress"):
-        llm.route = route
-        texts.append(s.ask("Why these weights, and how did they do in the crises?")["reply"])
-    for t in texts:
-        assert t["guard"]["ok"] is False and t["text"] == P.GUARD_REPLACEMENT, t
-        assert t["raw"] == text
-
-
-def test_guard_r2_realistic_text_passes_full_graph():
-    # crisis years are facts of the stress turn only, so elsewhere they are flagged (per turn)
-    ver = G.PortfolioSession(llm=False).start("", ALL, DATE, 0.5)["portfolios"]["hrp"]["versions"][0]
-    assert G.number_guard(REALISTIC, G.stress_facts(ver))["ok"]
-    assert G.number_guard(REALISTIC, G.explainer_facts(ver))["flagged"] == ["2008", "2020"]
-    llm = FakeLLM(say=REALISTIC_ANY_PATH)
-    s = G.PortfolioSession(llm=llm)
-    v = s.start("Build portfolios", ALL, DATE, 0.5)
-    texts = _every_text(v)
-    for d in list(v["pending"]):
-        s.resume(d["method"], "decline" if d["kind"] == "proposal" else "approve")
-    llm.route = "explain"
-    texts.append(s.ask("Why these weights?")["reply"])
-    assert len(texts) >= 12
-    for t in texts:
-        assert t["guard"] == {"ok": True, "flagged": []} and t["text"] == REALISTIC_ANY_PATH
-
-
-def test_number_guard_replaces_invented_text():
-    s = G.PortfolioSession(llm=FakeLLM(invent=True))
-    v = s.start("Build portfolios", ALL, DATE, 0.5)
-    for p in v["portfolios"].values():
-        for key in ("stress", "explainer", "risk"):
-            t = p["versions"][0]["texts"][key]
-            assert t["guard"]["ok"] is False and f"{INVENTED}%" in t["guard"]["flagged"]
-            assert INVENTED not in t["text"] and not re.search(r"\d", t["text"])
-            assert t["text"].startswith("Text withheld") and INVENTED in t["raw"]
-
-
 # ---------------------------------------------------------------- tool outputs unaltered
 def test_tool_outputs_stored_unaltered(spy):
     s = G.PortfolioSession(llm=FakeLLM())
@@ -511,21 +330,26 @@ def test_tool_outputs_stored_unaltered(spy):
 
 
 # ---------------------------------------------------------------- no LLM / LLM failure / key
-def test_runs_without_llm_with_numbers_and_message():
+def test_runs_without_llm_with_numbers_and_templates():
     v = G.PortfolioSession(llm=False).start("", ALL, DATE, 0.5)
     assert v["llm_available"] is False
-    ver = v["portfolios"]["hrp"]["versions"][0]
-    assert ver["texts"]["stress"]["text"] == P.LLM_UNAVAILABLE
-    assert "LLM unavailable" in ver["texts"]["risk"]["text"]
+    p = v["portfolios"]["hrp"]
+    ver = p["versions"][0]
     assert ver["tools"]["weights"]["status"] == "ok" and ver["verdict"]["reasons"]  # numbers still there
-    assert v["portfolios"]["hrp"]["proposal"]["text"]["text"] == P.LLM_UNAVAILABLE
+    for t in (ver["texts"]["stress"], ver["texts"]["risk"], ver["texts"]["explainer"], p["proposal"]["text"]):
+        assert t["source"] == "template" and t["llm"] is False and t["guard"]["ok"]
+    assert ver["texts"]["explainer"]["text"] == G.default_text({"hrp": G.explainer_context(ver, "hrp")}, False)
+    assert "illustrative replay" in ver["texts"]["stress"]["text"]
 
 
 def test_llm_failure_falls_back():
     v = G.PortfolioSession(llm=FakeLLM(fail=True)).start("build my portfolios", ALL, DATE, 0.5)
     assert v["intent"] == "build"  # keyword fallback
-    t = v["portfolios"]["nco"]["versions"][0]["texts"]["explainer"]
-    assert t["text"] == P.LLM_UNAVAILABLE and t["note"] == "RuntimeError"
+    ver = v["portfolios"]["nco"]["versions"][0]
+    t = ver["texts"]["explainer"]
+    assert t["text"] == G.default_text({"nco": G.explainer_context(ver, "nco")}, False)
+    assert "RuntimeError" in t["note"]
+    assert t["source"] == "template"
     assert statuses(v)["nco"] == "vetoed"
 
 
@@ -548,7 +372,8 @@ def test_follow_up_question_routes_to_explainer():
         s.resume(d["method"], "approve" if d["kind"] == "approval" else "decline")
     llm.route = "explain"
     v = s.ask("Why does HRP put these weights on TLT?")
-    assert v["intent"] == "explain" and v["reply"]["text"].startswith("Fake EXPLAINER_ANSWER")
+    assert v["intent"] == "explain" and v["reply"]["source"] == "llm_choice" and v["reply"]["guard"]["ok"]
+    assert "cluster together" in v["reply"]["text"] and v["reply"]["text"].startswith("For the ")
     assert llm.calls[len(llm.calls) - 1] == "EXPLAINER_ANSWER"
 
 

@@ -5,8 +5,10 @@ audited methods, stress-replays them, explains them, has a risk critic check the
 user to approve or reject. A separate tab shows the audited backtest results.
 
 ## Rules for every agent
-- Never state a number that no tool returned. Every number on screen comes from a tool result; the
-  agents only choose tools and write words around the results.
+- Never state a number that no tool returned. Every number on screen comes from a tool result.
+- Only two places use the language model: the Supervisor (routing only, into a fixed list of
+  routes) and the Explainer (choosing among fixed Python sentences only; it writes no shown text). The Stress agent's, the Risk agent's and the Allocation
+  agent's proposal texts are fixed sentence templates filled in by Python with tool values.
 - Never use data dated after the chosen date.
 - Work only on the 20 project ETFs (XLB XLE XLF XLI XLK XLP XLU XLV XLY SPY EFA EEM IEF TLT LQD HYG
   GLD DBC VNQ SHY) and on dates from 2005-01-03 to 2025-12-31.
@@ -38,7 +40,7 @@ user to approve or reject. A separate tab shows the audited backtest results.
 - **Never:** call the weights anything but "current weights", or present them as backtest results; change the method or its settings; drop a ticker or rebuild without the user's agreement.
 
 ### Stress agent
-- **Job:** replay the chosen weights over the 2008 crisis (Sep 2008 – Mar 2009) and the 2020 crisis (Feb – Apr 2020), and say which tickers had no data in each window.
+- **Job:** replay the chosen weights over the 2008 crisis (Sep 2008 – Mar 2009) and the 2020 crisis (Feb – Apr 2020), and say which tickers had no data in each window. Its text is a fixed Python template filled with tool values; no language model writes it.
 - **Reads:** the four weight sets from the Allocation agent.
 - **Tools:** `stress_test`, `max_drawdown`.
 - **Next:** Explainer agent.
@@ -50,9 +52,10 @@ user to approve or reject. A separate tab shows the audited backtest results.
 - **Tools:** `dendrogram_data`, `concentration`.
 - **Next:** Risk agent.
 - **Never:** invent reasons the clustering does not show, or quote a correlation or weight that no tool returned.
+- **Safe by design (no free text):** the language model writes no words that are shown. It only chooses which fixed Python sentences to show, and which of the chosen tickers and clusters from `dendrogram_data` go into them. A cluster is named by its member tickers (e.g. "the XLK–SPY cluster"), never by a numbered id. Python writes every word on screen. A choice that is not a valid sentence id, ticker or cluster is ignored, and the default fixed sentences are shown instead.
 
 ### Risk agent (critic, can veto)
-- **Job:** check each portfolio and approve it for the user or veto it.
+- **Job:** check each portfolio and approve it for the user or veto it. Its verdict text, and the Allocation agent's drop-ticker proposal, are fixed Python templates filled with tool values; no language model writes them.
 - **Reads:** the four weight sets, the stress results, and the user's crisis drawdown limit.
 - **Tools:** `concentration`, `max_drawdown`.
 - **Next:** a portfolio that passes goes to Human approval. For a vetoed portfolio, the app first shows the rejected portfolio and the veto reason, then the Allocation agent's proposal to drop the over-weight ticker (e.g. SHY). If the user agrees, the Allocation agent rebuilds it on the reduced list; if the user declines, it stays rejected. At most 2 rounds; after that, it is marked "rejected" with the reason explained.
