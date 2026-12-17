@@ -10,14 +10,15 @@ description: How to build the P3 multi-agent system in app/agents/ (LangGraph + 
 
 ## Rule 5 is the design constraint
 Every number the user sees comes from a Python tool call, never from the LLM. Build it so the rule holds by construction, not by prompting:
-- **Tools compute, the LLM narrates.** Each tool is a plain Python function in `app/agents/tools.py` that reads `models/` or `report/` (or calls a pure function in `src/` on saved data) and returns a dict of values with their source (`{"value": 0.0812, "label": "HRP annualised net volatility", "source": "report/results_summary.csv"}`).
+- **Tools compute, the LLM narrates.** Each tool is a plain Python function in `app/tools.py` that reads `models/`, `report/` or the committed `data/clean/` files, or calls an audited function in `src/` on that data, and returns a dict of values with their source (`{"value": 0.0812, "label": "HRP annualised net volatility", "source": "report/results_summary.csv"}`).
+- **Frozen method, applied live (CLAUDE.md rule 4 clarification).** The portfolio tools call the audited functions in `src/` with the frozen configuration (252-day window, single linkage, no tuning) on the user's ETFs and date, using only returns up to that date. They never change a setting. A test must show that on 2025-12-31 with all 20 ETFs each tool reproduces the saved weights in `models/` exactly.
 - **Numbers reach the screen from tool output.** The graph returns the tool results alongside the LLM's text. The app renders numbers from the tool results; the text may refer to them but the app never parses numbers out of LLM text.
 - Add a guard that flags any digit in the LLM's final text that does not appear in that turn's tool results, and a test for it.
 - Tools never train, fit or re-run the backtest (rule 4).
 
 ## Structure
 - `app/agents/graph.py` — the LangGraph `StateGraph`, built by `build_graph(llm=None)` so tests can pass a fake LLM.
-- `app/agents/tools.py` — the tools and their docstrings (the LLM sees the docstrings).
+- `app/tools.py` — the tools and their docstrings (the LLM sees the docstrings); tests in `tests/test_tools.py`.
 - `app/agents/prompts.py` — system prompts from `app/agents.md`.
 - Model: `ChatAnthropic` from `langchain-anthropic`. Use a current Claude model ID, set in one constant so it is easy to change, with `temperature=0`.
 

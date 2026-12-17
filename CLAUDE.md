@@ -55,6 +55,7 @@ multi-agent system (LangGraph + Claude).
 | 2026-12-17 | First harness setup: 6 agents, 6 skills, `p3-harness` orchestrator, audit and promotion scripts | all | - |
 | 2026-12-17 | Analysis-only runs: T-bill rf series, sub-period / Sharpe-DSR / concentration tables, table promotion in `promote.py` | data-pipeline, walk-forward-backtest, leakage-audit, p3-harness | User asked for sub-periods, DSR (19 trials, T-bill rf) and concentration stats through gate B |
 | 2026-12-17 | Static scan resolves named seed constants (`seed(SEED)` with `SEED = 42` passes; other values FAIL; unresolvable names REVIEW) | leakage-audit `audit_checks.py` | False positive on `src/save_models.py` at gate A (rf) |
+| 2026-12-17 | Tools live in `app/tools.py`, owned by agent-engineer; frozen-method live application documented in agent-system | agent-engineer, app-builder, agent-system | User's spec in app/agents.md and rule 4 clarification |
 
 ## Environment
 

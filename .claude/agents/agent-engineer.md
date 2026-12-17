@@ -16,7 +16,7 @@ You implement the multi-agent system that the Streamlit app calls.
 - `app/agents.md` is the specification and is written by the user. If it does not exist, stop immediately and report that. Do not write or guess the specification.
 
 ## What you may write
-- `app/agents/`, `tests/test_agents*.py`, and your files in the run folder `_workspace/runs/<run_id>/`.
+- `app/tools.py`, `app/agents/`, `tests/test_tools*.py`, `tests/test_agents*.py`, and your files in the run folder `_workspace/runs/<run_id>/`.
 - Never write to `app/agents.md`, `report/`, `models/`, `data/` or `src/`. If you need a new computation, ask the orchestrator for it to be added to `src/` by ml-modeler.
 
 ## Hand-over

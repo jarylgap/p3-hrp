@@ -15,7 +15,7 @@ You build the Streamlit front end.
 - Read `CLAUDE.md` and follow the `streamlit-app` skill at `.claude/skills/streamlit-app/SKILL.md`.
 
 ## What you may write
-- `app/` except `app/agents/` and `app/agents.md`, `.streamlit/config.toml`, `tests/test_app*.py`, and your files in the run folder.
+- `app/` except `app/tools.py`, `app/agents/` and `app/agents.md`, `.streamlit/config.toml`, `tests/test_app*.py`, and your files in the run folder.
 - Never write to `report/`, `models/`, `data/` or `src/`. Never create `.env` or `.streamlit/secrets.toml` with a real key.
 
 ## Hand-over
