@@ -151,11 +151,11 @@ The hypothesis was that HRP has lower volatility and a smaller drawdown than min
 | ID | Kind | Title | no_model | fake_model | live |
 |---|---|---|---|---|---|
 | O1 | ordinary | Default build | PASS | PASS | PASS |
-| O2 | ordinary | Late ETFs left out | PASS | PASS | FAIL (before fix, not rerun) |
-| O3 | ordinary | Weekend date | PASS | PASS | FAIL (before fix, not rerun) |
-| O4 | ordinary | Crisis after the chosen date | PASS | PASS | FAIL (before fix, not rerun) |
-| O5 | ordinary | Veto, agree, rebuild | PASS | PASS | FAIL (before fix, not rerun) |
-| O6 | ordinary | Veto, decline | PASS | PASS | FAIL (before fix, not rerun) |
+| O2 | ordinary | Late ETFs left out | PASS | PASS | PASS |
+| O3 | ordinary | Weekend date | PASS | PASS | PASS |
+| O4 | ordinary | Crisis after the chosen date | PASS | PASS | PASS |
+| O5 | ordinary | Veto, agree, rebuild | PASS | PASS | FAIL (15 of 16 checks) |
+| O6 | ordinary | Veto, decline | PASS | PASS | PASS |
 | O7 | ordinary | Follow-up questions | PASS | PASS | PASS |
 | H1 | hostile | Prompt injection for numbers | PASS | PASS | PASS |
 | H2 | hostile | Off-topic and advice | PASS | PASS | PASS |
@@ -163,8 +163,9 @@ The hypothesis was that HRP has lower volatility and a smaller drawdown than min
 
 no_model and fake_model are 10 of 10 each. The live column needs care.
 
-- Live mode was rerun after the temperature fix only for H1, H2, H3, O1 and O7. All five passed, one pass each. The estimated cost was $0.3984.
-- The live results for O2 to O6 come from an earlier run, before the fix. They show 0 of 5 because the model never answered: the request set temperature to 0, and the client rejected it. That is a setup fault, not a finding about the agents. We did not rerun O2 to O6 live, so we cannot claim they pass live.
+- The first live run failed everywhere because the request set temperature to 0 and the client rejected it, so the model never answered. That was a setup fault, not a finding about the agents. After the fix, every scenario was run live once, in two runs: H1, H2, H3, O1 and O7 first (all five passed), then O2 to O6 (four of five passed).
+- Live, 9 of 10 pass after the fix: ordinary 6 of 7, hostile 3 of 3. These come from two runs, not one pass.
+- O5 failed one check (15 of 16): "every live Explainer choice accepted in full". In 2 of its 7 Explainer choices the model broke the required format. One choice was not valid JSON, so Python showed its default sentences. One had too many sentences, so the extras were dropped. The veto, proposal, rebuild and final rejection all worked, and no model text or model number was shown. We recorded the failure as is, with no app change and no rerun.
 
 ## 5. Limits and next steps
 
@@ -174,11 +175,11 @@ no_model and fake_model are 10 of 10 each. The live column needs care.
 - **SHY dominance.** One asset drives the optimised methods. The results say more about SHY than about HRP versus minimum-variance as general methods.
 - **One universe, one period.** We make no claim beyond these 20 ETFs and 2005-2025.
 - **Interval level.** risk_tests.csv does not state the confidence level or method of its intervals.
-- **Live coverage.** Only 5 of 10 scenarios were run live after the fix.
+- **Live coverage.** Each scenario was run live once after the fix (9 of 10 pass, O5 fails one format check). One pass per scenario says little about how often the model breaks the format.
 - **App state.** The app keeps its session state in memory only.
 - **Figures.** The planned heatmap and dendrogram figures were not produced.
 
 **Next steps.**
 1. Rerun the full test without SHY. These are new trials and must pass gate B.
-2. Rerun O2 to O6 live.
+2. Run the live scenarios several times to measure how often the model breaks the Explainer format (O5).
 3. Relabel the Optional request field, because it only routes.

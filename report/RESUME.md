@@ -20,14 +20,15 @@ https://p3-hrp-zuyjddmdgagnnhxy69xrkt.streamlit.app/. Deliverables: `README.md`,
 | 10 | A fresh clone reproduces the main table | Yes | A clone of `main` into a temporary folder reran `src.run_step2` on the committed `data/clean/`. All 19 rows of `results_summary.csv` and `risk_tests.csv` match exactly (max difference 0.0). It used the existing `.venv`, not a fresh install. |
 | 11 | Every member can explain every result | **For the team** | This can't be checked by tooling. The presentation script and Q&A cover each result. |
 
+## Live agent results (2026-12-18)
+All 10 scenarios have run live after the temperature fix, one pass each over two runs (`20261218-0411-livefix`, `20261218-1236-liverest`): 9/10 pass. O5 fails one check: the model broke the Explainer format in 2 of 7 choices, and the app fell back as designed. The stale `TEMPERATURE` constant is removed. Both changes passed a limited gate C audit.
+
 ## Left for the user
 - Open the app on a phone (check 6). If it asks for a sign-in, set its sharing to public in Streamlit Cloud.
 - Rehearse the explanations (check 11).
 - Export `report/report.md` to PDF and check it is about 5 pages.
 - Optional, needs approval because they touch `app/` or need live calls:
-  - rerun O2–O6 live (about $0.30–0.40);
   - relabel the "Optional request" field;
-  - remove the stale `TEMPERATURE` constant and the "temperature 0" docstring in `app/agents/graph.py`;
   - add a general error handler.
 - Not done: correlation heatmap and dendrogram figures. Their CSVs would first need to pass gate B.
 - Next study step: rerun without SHY. These are new trials and must go through gate B.

@@ -70,7 +70,7 @@ gate A again. To reproduce the results, use the committed `data/clean/` instead.
 - **Survivorship.** All 20 ETFs still trade today. The universe was fixed by the course brief, so funds that closed are not in it (a mild selection bias).
 - **SHY.** One very quiet asset dominates every risk-based portfolio. The comparison between HRP and minimum-variance is mostly a comparison of how much each leaves in SHY.
 - **One universe and one period.** 19 configurations (7 primary, 12 window sensitivity) on one ETF set. No claim is made beyond it.
-- **Agent tests.** All 10 scenarios (7 ordinary, 3 hostile) passed with no model and with a fake model. After the temperature fix, only **5 of 10** were re-run on the live model (H1, H2, H3, O1, O7), and all 5 passed. O2–O6 have no live result after the fix (`report/agent_tests.csv`).
+- **Agent tests.** All 10 scenarios (7 ordinary, 3 hostile) passed with no model and with a fake model. On the live model, after the temperature fix, **9 of 10** passed, from one pass per scenario over two runs. O5 failed one check because the model broke the Explainer's output format twice; once the app showed its default sentences and once it dropped the extra items, as designed (`report/agent_tests.csv`).
 - **The app's crisis replay is not a backtest.** It holds one date's weights through 2008 and 2020, with no rebalancing and no costs. The audited crisis results are the walk-forward sub-periods above.
 - **Interval level.** `risk_tests.csv` gives an interval for the volatility differences but does not state its confidence level.
 - **Not investment advice.** The app is an educational tool.
