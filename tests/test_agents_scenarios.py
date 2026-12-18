@@ -35,7 +35,9 @@ Partial live rerun: P3_LIVE_ONLY=H1,H2,H3,O1,O7 (with P3_LIVE=1) runs the live m
 scenarios; no_model and fake_model still run for all 10. In the CSV, the other scenarios keep the
 live result of the previous table (P3_LIVE_PREVIOUS, default report/agent_tests.csv; read only),
 marked "not rerun", and the column live_run names the run each live result comes from (this run:
-P3_LIVE_RUN_ID, default the name of the folder of P3_SCENARIO_OUT).
+P3_LIVE_RUN_ID, default the name of the folder of P3_SCENARIO_OUT). A kept result names its own run
+(the previous row's live_run) and label ("before fix" / "after fix": from a result already marked
+"not rerun", else P3_PREV_LABEL, else the label of that run's rerun note, else "before fix").
 """
 from __future__ import annotations
 
@@ -1605,8 +1607,21 @@ def run_scenario(sid: str) -> dict:
 LIVE_RUN_ID = (os.environ.get("P3_LIVE_RUN_ID")
                or (Path(os.environ["P3_SCENARIO_OUT"]).parent.name if os.environ.get("P3_SCENARIO_OUT") else "")
                or "this run")
-LIVE_LABEL = "after fix"             # this rerun: make_llm() without temperature (run 20261218-0411)
-PREV_LABEL = "before fix"            # the kept results: make_llm() with temperature=0
+LIVE_LABEL = "after fix"             # this rerun: make_llm() without temperature (since run 20261218-0411)
+PREV_LABEL = "before fix"            # default label of a kept result: make_llm() with temperature=0
+_KEPT_LIVE = re.compile(r"^(\S+) \(run (\S+), ([^;()]+); not rerun\)$")  # a result already kept once
+
+
+def previous_live(p: dict) -> tuple[str, str, str]:
+    """(result, run, label) of a previous table's live result. A result already marked "not rerun"
+    carries its own run and label; otherwise the run is the row's live_run (else audit_run_id) and the
+    label is P3_PREV_LABEL, else the label of that run's own rerun note, else PREV_LABEL."""
+    m = _KEPT_LIVE.match(p[MODE_LIVE])
+    if m:
+        return m.group(1), m.group(2), m.group(3)
+    run = p.get("live_run") or p.get("audit_run_id") or "previous run"
+    n = re.match(rf"live rerun in {re.escape(run)} \(([^)]+)\)", p.get("notes", ""))
+    return p[MODE_LIVE], run, os.environ.get("P3_PREV_LABEL") or (n.group(1) if n else PREV_LABEL)
 COLUMNS = ["scenario_id", "kind", "title", "input", "expected", "no_model", "fake_model", "live", "live_run",
            "checks_passed_no_model", "checks_passed_fake_model", "checks_passed_live", "checks_total",
            "live_model_answered", "observed", "handled_in", "notes"]
@@ -1644,20 +1659,29 @@ def pass_rate_row(rows: list[dict]) -> dict:
     if partial:
         rr = [r for r in rows if r["scenario_id"] in LIVE_ONLY]
         kept = [r for r in rows if r["scenario_id"] not in LIVE_ONLY]
+        groups: dict[tuple[str, str], list[dict]] = {}
+        for r in kept:
+            groups.setdefault((r.get("_prev_label", PREV_LABEL), r.get("live_run", "")), []).append(r)
         row[MODE_LIVE] = (f"{sum(r[MODE_LIVE] == 'PASS' for r in rr)}/{len(rr)} {LIVE_LABEL} "
                           f"(rerun: {' '.join(LIVE_ONLY)})"
                           + (f" ({skipped} skipped)" if skipped else "")
-                          + f"; {sum(r[MODE_LIVE].startswith('PASS') for r in kept)}/{len(kept)} not rerun "
-                          f"({PREV_LABEL})")
+                          + "".join(f"; {sum(r[MODE_LIVE].startswith('PASS') for r in g)}/{len(g)} {lab}"
+                                    f"{f' in run {run}' if run else ''} (not rerun)"
+                                    for (lab, run), g in groups.items()))
+        same = [r for r in kept if r.get("_prev_label", PREV_LABEL) == LIVE_LABEL]
+        if same:
+            runs = [LIVE_RUN_ID] + sorted({r.get("live_run", "") for r in same} - {"", LIVE_RUN_ID})
+            row[MODE_LIVE] += (f"; total {sum(r[MODE_LIVE].startswith('PASS') for r in rr + same)}/"
+                               f"{len(rr) + len(same)} {LIVE_LABEL} across runs {' and '.join(runs)}")
         row["live_run"] = LIVE_RUN_ID
     return row
 
 
 def rerun_note(row: dict, prev: dict) -> str:
     """Notes of a scenario whose live mode was rerun: the new result next to the kept previous one."""
-    run = prev.get("audit_run_id") or prev.get("live_run") or "previous run"
+    result, run, label = previous_live(prev)
     head = (f"live rerun in {LIVE_RUN_ID} ({LIVE_LABEL}): {row[MODE_LIVE]}, model answered "
-            f"{row['live_model_answered']}; previous live result (run {run}, {PREV_LABEL}): {prev[MODE_LIVE]}, "
+            f"{row['live_model_answered']}; previous live result (run {run}, {label}): {result}, "
             f"model answered {prev['live_model_answered']}")
     return (head + (" | " + row["notes"] if row["notes"] else ""))[:1500]
 
@@ -1673,9 +1697,10 @@ def merge_previous_live(rows: list[dict], prev_path: str | Path) -> list[dict]:
             r["notes"] = rerun_note(r, prev[r["scenario_id"]])
         if r[MODE_LIVE] == NOT_RERUN:
             p = prev[r["scenario_id"]]
-            run = p.get("audit_run_id") or p.get("live_run") or "previous run"
-            r[MODE_LIVE] = f"{p[MODE_LIVE]} (run {run}, {PREV_LABEL}; not rerun)"
+            result, run, label = previous_live(p)
+            r[MODE_LIVE] = f"{result} (run {run}, {label}; not rerun)"
             r["live_run"] = run
+            r["_prev_label"] = label
             r["checks_passed_live"] = p["checks_passed_live"]
             r["live_model_answered"] = p["live_model_answered"]
             n_prev = int(p["checks_passed_live"].split("/")[1]) if "/" in p["checks_passed_live"] else 0
@@ -1683,14 +1708,14 @@ def merge_previous_live(rows: list[dict], prev_path: str | Path) -> list[dict]:
             seg = p["observed"].split("[live] ", 1)[1] if "[live] " in p["observed"] else ""
             r["observed"] = r["observed"].replace(
                 f"[live] not rerun (P3_LIVE_ONLY={','.join(LIVE_ONLY or [])})",
-                f"[live] not rerun in {LIVE_RUN_ID}; previous result (run {run}, {PREV_LABEL}): {seg}")
+                f"[live] not rerun in {LIVE_RUN_ID}; previous result (run {run}, {label}): {seg}")
             pn = p["notes"]
             spec_notes = SCENARIOS[r["scenario_id"]]["notes"]
             if spec_notes and pn.endswith(" | " + spec_notes):
                 pn = pn[: -len(" | " + spec_notes)]
             pn = pn[len("FAILED: "):] if pn.startswith("FAILED: ") else pn
             if pn and pn != spec_notes:
-                r["notes"] = (f"live not rerun; previous result (run {run}, {PREV_LABEL}): {pn}"
+                r["notes"] = (f"live not rerun; previous result (run {run}, {label}): {pn}"
                               + (" | " + r["notes"] if r["notes"] else ""))[:1500]
         out.append(r)
     return out

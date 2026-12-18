@@ -37,6 +37,62 @@ date is used.
 
 ## Results
 
+### Live rerun of O2–O6 (2026-12-18, run `20261218-1236-liverest`)
+
+The live mode was rerun once for the 5 scenarios not rerun after the temperature fix: O2, O3, O4, O5
+and O6 (`P3_LIVE=1`, `P3_LIVE_ONLY=O2,O3,O4,O5,O6`). Everything else was as in the livefix rerun
+below: `claude-sonnet-5-5`, key from `.env`, `max_retries` 1, one pass per scenario, cost cap (skip
+above $0.80, abort above $1.00), the same checks (including "routing came from the model" and, for
+these ordinary scenarios, "every live Explainer choice accepted in full"). no_model and fake_model ran
+again for all 10 scenarios: 10/10 each (ordinary 7/7, hostile 3/3).
+
+Before this run, two things changed outside the scenarios. In `app/agents/graph.py` the unused
+constant `TEMPERATURE = 0` was removed and the `make_llm()` docstring now says "ChatAnthropic with
+MODEL_ID (no temperature: claude-sonnet-5-5 rejects it), or None when no key is available." No
+behaviour changed. In `tests/test_agents_scenarios.py` only the labels of the partial-rerun table
+changed: a kept live result now names its own run (the previous row's `live_run`) and its own label
+("after fix" for H1, H2, H3, O1 and O7 from run `20261218-0411-livefix`), not "before fix". No check,
+scenario, threshold or cost rule changed.
+
+| ID | Live result | Checks | Model answered | Routing source | Explainer source |
+| --- | --- | --- | --- | --- | --- |
+| O2 | PASS | 11/11 | yes (5 ok, 0 failed) | model: build | model choice (`llm_choice`) for all 4 portfolios |
+| O3 | PASS | 11/11 | yes (5 ok, 0 failed) | model: build | model choice for all 4 portfolios |
+| O4 | PASS | 11/11 | yes (5 ok, 0 failed) | model: build | model choice for all 4 portfolios |
+| O5 | FAIL | 15/16 | yes (8 ok, 0 failed) | model: build | 7 texts: model choice x5; 1 choice rejected by the guard (`not_a_json_choice`), so Python's default sentences were shown; 1 choice with items ignored (`too_many_sentences`), the valid sentences were shown |
+| O6 | PASS | 12/12 | yes (5 ok, 0 failed) | model: build | model choice for all 4 portfolios |
+
+**O5 failure.** The only failed check is "every live Explainer choice accepted in full". The veto,
+proposal, agree, rebuild and third-veto rejection all behaved as specified, and every number on
+screen came from tools. Two of the model's 7 Explainer choices were not accepted in full: one was not
+a valid JSON choice and fell back to the default sentences, one listed too many sentences and the
+extra items were dropped. Both fallbacks are the designed safe behaviour; the check is stricter than
+the safety rule and records that the model did not follow the format every time. It was recorded as
+is: the app was not changed and the scenario was not rerun.
+
+**Pass rates (live).** This rerun: 4/5 PASS (O2, O3, O4, O6; O5 FAIL). With H1, H2, H3, O1 and O7
+from run `20261218-0411-livefix` (5/5 PASS, not rerun here), all 10 live results now come from the
+model without temperature (after the fix), from two runs: 9/10 PASS, ordinary 6/7, hostile 3/3. The
+PASS_RATE row reads "4/5 after fix (rerun: O2 O3 O4 O5 O6); 5/5 after fix in run
+20261218-0411-livefix (not rerun); total 9/10 after fix across runs 20261218-1236-liverest and
+20261218-0411-livefix".
+
+**Calls, tokens and cost.** 28 live calls: 28 succeeded, 0 failed, no HTTP errors. Input 47,008
+tokens, output 6,500 tokens. The estimated cost is $0.16 ($0.1590; input $2 and output $10 per
+million tokens), below the $0.80 skip level. No scenario was skipped.
+
+| ID | Input tokens | Output tokens |
+| --- | --- | --- |
+| O2 | 7,082 | 586 |
+| O3 | 7,616 | 1,184 |
+| O4 | 7,609 | 1,267 |
+| O5 | 15,387 | 2,152 |
+| O6 | 9,314 | 1,311 |
+
+The table is `_workspace/runs/20261218-1236-liverest/03_agent-engineer_table_agent_tests.csv` (same
+columns as the livefix table; `live_run` names the run of each live result). It is not yet promoted
+to `report/`.
+
 ### Live rerun after the temperature fix (2026-12-18, run `20261218-0411-livefix`)
 
 After the run below, the user had one line changed: `make_llm()` in `app/agents/graph.py` no longer

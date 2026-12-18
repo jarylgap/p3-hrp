@@ -50,7 +50,6 @@ from app.agents.templates import (METHOD_WORDS, cluster_names, proposal_text, ri
 ROOT = Path(__file__).resolve().parents[2]
 
 MODEL_ID = "claude-sonnet-5-5"
-TEMPERATURE = 0
 
 METHODS = ("hrp", "nco", "min_var", "equal_weight")
 MAX_WEIGHT = 0.40          # Risk agent: no weight above 40% (agents.md)
@@ -88,7 +87,7 @@ def get_api_key() -> str | None:
 
 
 def make_llm():
-    """ChatAnthropic with MODEL_ID and temperature 0, or None when no key is available."""
+    """ChatAnthropic with MODEL_ID (no temperature: claude-sonnet-5-5 rejects it), or None when no key is available."""
     key = get_api_key()
     if not key:
         return None
