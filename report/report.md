@@ -140,7 +140,7 @@ The hypothesis was that HRP has lower volatility and a smaller drawdown than min
 - The Supervisor model only routes. The Stress, Risk and proposal texts are Python templates.
 - Stress replays use weights chosen on the selected date. They are not out-of-sample and carry no transaction costs.
 - The live app applies the frozen method: 252-day window, single linkage, no tuning. It reproduces the saved weights in models/ on 2025-12-31. A test checks this.
-- The Optional request field only routes. The ETFs and the date come from the widgets.
+- The optional note field on the start form only routes the request; the ETFs and the date come from the widgets. Its label says so, and questions about the portfolios go in the follow-up box after a build.
 
 **Gate C.** Gate C needed 6 rounds. Rounds 1 to 5 were BLOCK, on rule 5 and on the Explainer's fact-check (agents.md). Early versions let the model write prose and then tried to guard the numbers inside it. That guard kept failing. We moved to Python templates for all texts and to an Explainer that only chooses. Round 6 passed.
 
@@ -182,4 +182,3 @@ no_model and fake_model are 10 of 10 each. The live column needs care.
 **Next steps.**
 1. Rerun the full test without SHY. These are new trials and must pass gate B.
 2. Run the live scenarios several times to measure how often the model breaks the Explainer format (O5).
-3. Relabel the Optional request field, because it only routes.

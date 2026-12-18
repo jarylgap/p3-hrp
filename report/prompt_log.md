@@ -282,10 +282,16 @@ The user also gave the deployed app URL and the 11 checks from the project brief
 
 **Result:** `TEMPERATURE = 0` was removed from `app/agents/graph.py` and the `make_llm()` docstring was fixed, with no change in behaviour. The scenario test's labels were fixed so kept live results name their own run. O2–O6 were run live once each: O2, O3, O4 and O6 PASS, and **O5 FAIL** (15/16). In 2 of 7 Explainer choices the model broke the format, and the app fell back as designed. This was recorded as is, with no app change and no rerun. All 10 live results are now after the fix: 9/10 over two runs. The limited gate C audit passed and the table was promoted (ea385d2). The report and README were updated. Gate D round 3 blocked because a cost figure no longer traced to `report/`; it was removed, and round 4 passed.
 
+### 37. Relabel the field — 12:50
+> Relabel the Optional request field
+
+**Result:** in `app/streamlit_app.py` the field is now "Optional note (only routes the request; leave empty to build)". A help text and a caption say that it never changes the ETFs or the date, and that questions go in the "Follow-up question" box after a build. Gate C (limited) round 1 blocked the first wording, "Optional question", because the start form turns questions into a plain build without answering them. Round 2 passed. Full suite: 801 passed, 10 skipped. The report was updated, and gate D round 5 passed. This applies the relabel suggested in prompt 34.
+
 ## Gate D (report)
 
 Run `20261218-1219-report`. report-writer drafted `report/report.md` with a claims file (144 rows) tracing every decimal number to an audited CSV cell. Before the audit, the gate D claim check in `audit_checks.py` was fixed: claims can name a key column (tables keyed by `audit_run_id` were read from the wrong row) and a scale of 1 or 100 for percentages (`CLAUDE.md` change log).
 
 - **Round 1 BLOCK:** "SHY is never the largest position for 1/N" (it ties on every rebalance; wording forbidden by the gate B verdict); missing gate B caveats (turnover excludes the first build, w504 not like-for-like, correlated DSR trials, sub-period bounds, departures from Lopez de Prado, adjusted prices not point-in-time); an overclaim about what gate D checks; the gate C round 5 cause; the Human approval step.
 - **Round 2 PASS:** all six findings fixed and all seven caveats stated; test suite 801 passed, 10 skipped.
+- **Round 5 (after the relabel):** PASS.
 - **Rounds 3–4 (after the O2–O6 live rerun):** the live-result text was updated. Round 3 blocked on a cost figure that no longer traced to `report/`; it was removed, and round 4 passed.

@@ -317,7 +317,9 @@ def tab_builder() -> None:
         limit_pct = c2.slider("Your crisis drawdown limit", min_value=-60, max_value=-10, value=-35, step=1,
                               format="%d%%", help="A portfolio whose replayed maximum drawdown in a crisis "
                               "is worse than this limit is vetoed.")
-        request = st.text_input("Optional request (leave empty to just build)", value="")
+        request = st.text_input("Optional note (only routes the request; leave empty to build)", value="",
+                                help="This text is only used to decide how to handle your request; for example, an off-topic request is politely refused. It never changes the ETFs or the date, and it does not answer questions about the portfolios.")
+        st.caption("The ETFs and the date always come from the controls above. Questions about the portfolios are answered in the \"Follow-up question\" box, which appears below after you build, once no choice is waiting for you.")
         submitted = st.form_submit_button("Build", type="primary")
     if submitted:
         if len(tickers) < 2:

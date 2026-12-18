@@ -28,7 +28,6 @@ All 10 scenarios have run live after the temperature fix, one pass each over two
 - Rehearse the explanations (check 11).
 - Export `report/report.md` to PDF and check it is about 5 pages.
 - Optional, needs approval because they touch `app/` or need live calls:
-  - relabel the "Optional request" field;
   - add a general error handler.
 - Not done: correlation heatmap and dendrogram figures. Their CSVs would first need to pass gate B.
 - Next study step: rerun without SHY. These are new trials and must go through gate B.
