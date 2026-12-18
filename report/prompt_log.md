@@ -23,7 +23,7 @@ included. The work was done in Claude Code, with one orchestrating session and o
 | Agent scenarios | 10 scenarios (7 ordinary, 3 hostile) in 3 modes (no model, fake model, live); table promoted with `promote.py --gate C` | `tests/scenarios.md`, `report/agent_tests.csv`, eda64ee |
 | **Temperature fix** | The first live run was 0/10: `temperature=0` is rejected for `claude-sonnet-5-5` before any request is sent. One-line removal from `make_llm()`, a limited audit PASS, and a live rerun of H1, H2, H3, O1, O7: 5/5 PASS, $0.3984 | `CLAUDE.md` change log, b308e8c |
 | Deploy | The user deployed on Streamlit Community Cloud, with the key only in its Secrets | README |
-| **Gate D (report)** | See the end of this log | — |
+| **Gate D (report)** | Round 1 BLOCK (a forbidden "SHY never largest for 1/N" sentence, missing gate B must-state caveats, three wording errors); round 2 PASS | run `20261218-1219-report` |
 
 ### How the number guard evolved (gate C, rule 5)
 
@@ -279,4 +279,7 @@ The user also gave the deployed app URL and the 11 checks from the project brief
 
 ## Gate D (report)
 
-Pending at the time of writing; see the next commit.
+Run `20261218-1219-report`. report-writer drafted `report/report.md` with a claims file (144 rows) tracing every decimal number to an audited CSV cell. Before the audit, the gate D claim check in `audit_checks.py` was fixed: claims can name a key column (tables keyed by `audit_run_id` were read from the wrong row) and a scale of 1 or 100 for percentages (`CLAUDE.md` change log).
+
+- **Round 1 BLOCK:** "SHY is never the largest position for 1/N" (it ties on every rebalance; wording forbidden by the gate B verdict); missing gate B caveats (turnover excludes the first build, w504 not like-for-like, correlated DSR trials, sub-period bounds, departures from Lopez de Prado, adjusted prices not point-in-time); an overclaim about what gate D checks; the gate C round 5 cause; the Human approval step.
+- **Round 2 PASS:** all six findings fixed and all seven caveats stated; test suite 801 passed, 10 skipped.

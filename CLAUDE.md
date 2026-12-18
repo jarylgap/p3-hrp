@@ -58,6 +58,7 @@ multi-agent system (LangGraph + Claude).
 | 2026-12-17 | Tools live in `app/tools.py`, owned by agent-engineer; frozen-method live application documented in agent-system | agent-engineer, app-builder, agent-system | User's spec in app/agents.md and rule 4 clarification |
 | 2026-12-18 | No `temperature` on the model (`claude-sonnet-5-5` rejects it; live scenarios showed the model never answered) | agent-system skill, `app/agents/graph.py` `make_llm()` | Live scenario run, user decision |
 | 2026-12-18 | Gate C table promotion: `promote.py --gate C` copies `03_agent-engineer_table_<name>.csv` to `report/<name>.csv` only with verdict item `table:<name>` PASS | p3-harness `promote.py` | User asked for agent scenario results in `report/agent_tests.csv` (spec `tests/scenarios.md`) |
+| 2026-12-18 | Gate D claim check: optional `key_column` (composite with `+`) and `scale` (1 or 100) columns; a key must match exactly one row | leakage-audit `audit_checks.py`, report-writing skill | The first-column key read the wrong row in tables keyed by `audit_run_id`; percentages could not be traced |
 
 ## Environment
 

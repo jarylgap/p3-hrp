@@ -368,11 +368,24 @@ def check_report(run: Path) -> str:
     except Exception as e:  # noqa: BLE001
         return not_run(name, e)
     probs = []
+    has_key = "key_column" in claims.columns
+    has_scale = "scale" in claims.columns
     for _, c in claims.iterrows():
         try:
             df = pd.read_csv(ROOT / c["file"])
-            row = df[df.iloc[:, 0].astype(str) == str(c["row_key"])]
-            val = float(row[c["column"]].iloc[0])
+            # key_column (optional): column(s) joined by '+'; row_key then joins their values by '|'.
+            # Default: the first column (old behaviour).
+            kc = c["key_column"] if has_key and pd.notna(c["key_column"]) else df.columns[0]
+            cols = str(kc).split("+")
+            key = df[cols].astype(str).agg("|".join, axis=1)
+            row = df[key == str(c["row_key"])]
+            if len(row) != 1:
+                raise ValueError(f"row_key {c['row_key']!r} matches {len(row)} rows on {kc}")
+            # scale (optional): multiply the CSV value, e.g. 100 for a percentage in the report.
+            scale = float(c["scale"]) if has_scale and pd.notna(c["scale"]) else 1.0
+            if scale not in (1.0, 100.0):
+                raise ValueError(f"scale must be 1 or 100, got {scale}")
+            val = float(row[c["column"]].iloc[0]) * scale
             dec = max(0, int(c.get("decimals", 4)))
             if round(val, dec) != round(float(c["value"]), dec):
                 probs.append(f"claim {c['claim_id']}: report says {c['value']}, {c['file']} has {val}")
